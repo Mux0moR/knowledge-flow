@@ -1,0 +1,886 @@
+{
+  "name": "KF_05_GDrive_AutoSync",
+  "nodes": [
+    {
+      "id": "1d72eece-d522-50b5-9eed-f0920473733f",
+      "name": "Sticky Note: GDrive Sync Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -600
+      ],
+      "parameters": {
+        "content": "## KF_05_GDrive_AutoSync — Автосинхронизация Google Drive (Zero-Hardcode)\n- **Авторизация:** нативный Webhook Header Auth (`KnowledgeFlow Webhook Auth`) + `Google Drive account` Credential.\n- **Конфигурация:** ID папки, URL Qdrant, коллекция и URL n8n загружаются динамически из **NocoDB `KB_Config`**.\n- **Нативные ноды:** `Google Drive: List Folder`, `Google Drive: Download / Export` (автоконвертация Docs/Sheets), `NocoDB: Fetch/Update/Create`.\n- **Без дублей:** стабильный `doc_id = gdrive-<file.id>`, проверка `modifiedTime` + `SHA-256` в `KF_01`.",
+        "width": 1340,
+        "height": 220,
+        "color": 5
+      }
+    },
+    {
+      "id": "fb657d5c-b2ea-58a1-9fa1-4a1e1cf06d6e",
+      "name": "Sticky Note: Archive & Sync Branches",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1520,
+        -440
+      ],
+      "parameters": {
+        "content": "## Ветки архивации удалённых и индексации новых/изменённых файлов\n- **Ветка 5 (Удалённые из Drive):** удаляет векторы по фильтру `doc_id` в Qdrant (REST API), нативные ноды **NocoDB** переводят запись в `status = archived` и фиксируют аудит.\n- **Ветка 6 (Новые / изменённые):** нативная нода **`Google Drive: Download / Export`** скачивает файлы и отправляет в `KF_01_Ingestion_Pipeline` с паузой 400 мс (авторизация через `KnowledgeFlow Webhook Auth` Credential).",
+        "width": 2440,
+        "height": 200,
+        "color": 6
+      }
+    },
+    {
+      "id": "7f7e016a-8f02-5fc5-8721-e51a0d1c53be",
+      "name": "Schedule: Every 15 Min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "618aa23b-29a8-57eb-93da-2326311cb38b",
+      "name": "0a. NocoDB: Load KB_Config (Sched)",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        240,
+        -260
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mms6z0d9lq8h8ru",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "da897949-a381-57c4-b069-d0925d6c691c",
+      "name": "0b. Resolve Sync URL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        -260
+      ],
+      "parameters": {
+        "jsCode": "\nfunction loadKbConfig(items) {\n  const map = {};\n  for (const it of items) {\n    const j = it.json || {};\n    if (j.key) map[String(j.key).trim()] = String(j.value ?? '').trim();\n  }\n  const req = (k) => {\n    if (!map[k]) throw new Error(`Missing required KB_Config parameter: ${k}`);\n    return map[k];\n  };\n  return {\n    qdrant_url: req('qdrant_url').replace(/\\/+$/, ''),\n    qdrant_collection: req('qdrant_collection'),\n    n8n_internal_url: req('n8n_internal_url').replace(/\\/+$/, ''),\n    gdrive_folder_id: req('gdrive_folder_id'),\n    embedding_model: req('embedding_model'),\n    embedding_dim: Number(req('embedding_dim')),\n    min_rag_score: Number(map.min_rag_score || '0.45'),\n    max_chunk_chars: Number(map.max_chunk_chars || '900'),\n  };\n}\nconst kb = loadKbConfig($input.all()); return [{ json: { n8n_internal_url: kb.n8n_internal_url } }];"
+      }
+    },
+    {
+      "id": "f4cd986f-1ab9-5dd1-a020-cc834d18f77c",
+      "name": "Trigger GDrive Sync Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        -260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.n8n_internal_url }}/webhook/knowledgeflow-gdrive-sync",
+        "options": {
+          "timeout": 300000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"trigger\":\"schedule\"}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "m4ZbhTUDyFvjXsi2",
+          "name": "KnowledgeFlow Webhook Auth"
+        }
+      }
+    },
+    {
+      "id": "4566dd68-ceed-5205-826d-f8d05862131e",
+      "name": "Webhook: Sync Google Drive",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "0779f56e-d843-5320-b9ea-38da359af96c",
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "m4ZbhTUDyFvjXsi2",
+          "name": "KnowledgeFlow Webhook Auth"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "knowledgeflow-gdrive-sync",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "1217f8ff-7465-50bc-bdc3-2fbc4c38e723",
+      "name": "0. NocoDB: Load KB_Config",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        240,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mms6z0d9lq8h8ru",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "66f5098b-454b-58d4-b05d-412bbbc9c16b",
+      "name": "1. Parse Sync Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nfunction loadKbConfig(items) {\n  const map = {};\n  for (const it of items) {\n    const j = it.json || {};\n    if (j.key) map[String(j.key).trim()] = String(j.value ?? '').trim();\n  }\n  const req = (k) => {\n    if (!map[k]) throw new Error(`Missing required KB_Config parameter: ${k}`);\n    return map[k];\n  };\n  return {\n    qdrant_url: req('qdrant_url').replace(/\\/+$/, ''),\n    qdrant_collection: req('qdrant_collection'),\n    n8n_internal_url: req('n8n_internal_url').replace(/\\/+$/, ''),\n    gdrive_folder_id: req('gdrive_folder_id'),\n    embedding_model: req('embedding_model'),\n    embedding_dim: Number(req('embedding_dim')),\n    min_rag_score: Number(map.min_rag_score || '0.45'),\n    max_chunk_chars: Number(map.max_chunk_chars || '900'),\n  };\n}\n\nconst kb = loadKbConfig($input.all());\nconst wh = $('Webhook: Sync Google Drive').first().json;\nconst body = wh.body || wh || {};\nreturn [{ json: {\n  started_at: Date.now(),\n  kb_cfg: kb,\n  folder_id: String(body.folder_id || kb.gdrive_folder_id).trim(),\n  force: Boolean(body.force),\n} }];\n"
+      }
+    },
+    {
+      "id": "206a34af-f7be-52b0-b576-70de562a28ac",
+      "name": "2. Google Drive: List Folder",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        720,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "lVxTxuYMDhDaVQqN",
+          "name": "Google Drive account"
+        }
+      },
+      "parameters": {
+        "resource": "fileFolder",
+        "returnAll": true,
+        "filter": {
+          "folderId": {
+            "__rl": true,
+            "value": "={{ $json.folder_id }}",
+            "mode": "id"
+          },
+          "trashed": false
+        },
+        "options": {
+          "fields": [
+            "id",
+            "name",
+            "mimeType",
+            "modifiedTime",
+            "size",
+            "webViewLink"
+          ]
+        }
+      }
+    },
+    {
+      "id": "d9208d01-f3a4-5363-a7b5-dc3605839439",
+      "name": "3. NocoDB: Fetch GDrive Docs",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        960,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "m97apbsf2fqmrbv",
+        "returnAll": true,
+        "options": {
+          "where": "(source_type,eq,google_drive)"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "11d601ba-ed1d-58a3-bdfe-6f4efddf23e6",
+      "name": "4. Compute Sync Diff",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst cfg = $('1. Parse Sync Config').first().json;\nconst kb = cfg.kb_cfg;\nconst rawDrive = $('2. Google Drive: List Folder').all().map(x => x.json);\nconst driveFiles = rawDrive.filter(f => f && f.id && f.mimeType !== 'application/vnd.google-apps.folder');\nconst nocoDocs = $('3. NocoDB: Fetch GDrive Docs').all().map(x => x.json).filter(d => d && d.Id != null);\n\nconst nocoByDocId = new Map();\nfor (const d of nocoDocs) {\n  if (d.doc_id) nocoByDocId.set(d.doc_id, d);\n}\n\nconst SUPPORTED_MIMES = new Set([\n  'application/vnd.google-apps.document',\n  'application/vnd.google-apps.spreadsheet',\n  'application/pdf',\n  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',\n  'text/plain',\n  'text/markdown',\n  'text/x-markdown',\n  'text/csv',\n  'text/html',\n]);\n\nconst activeDriveDocIds = new Set();\nconst toSync = [];\nconst skippedUnchanged = [];\nconst unsupported = [];\n\nfor (const f of driveFiles) {\n  const docId = `gdrive-${f.id}`;\n  activeDriveDocIds.add(docId);\n\n  const mime = f.mimeType || '';\n  const name = f.name || f.id;\n  const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';\n\n  let targetFileName = name;\n  if (mime === 'application/vnd.google-apps.document') {\n    targetFileName = name.endsWith('.txt') ? name : `${name}.txt`;\n  } else if (mime === 'application/vnd.google-apps.spreadsheet') {\n    targetFileName = name.endsWith('.csv') ? name : `${name}.csv`;\n  } else if (!SUPPORTED_MIMES.has(mime) && !['pdf', 'docx', 'txt', 'md', 'csv', 'html'].includes(ext)) {\n    unsupported.push({ id: f.id, name, mimeType: mime });\n    continue;\n  }\n\n  const existing = nocoByDocId.get(docId);\n  const driveMod = f.modifiedTime ? new Date(f.modifiedTime).getTime() : Date.now();\n  const indexedTs = existing?.indexed_at ? new Date(existing.indexed_at).getTime() : 0;\n\n  if (!cfg.force && existing && existing.status === 'active' && indexedTs >= driveMod) {\n    skippedUnchanged.push({ doc_id: docId, title: name, version: existing.version });\n    continue;\n  }\n\n  toSync.push({\n    n8n_internal_url: kb.n8n_internal_url,\n    doc_id: docId,\n    file_id: f.id,\n    title: name,\n    mime_type: mime,\n    modified_time: f.modifiedTime || '',\n    source_uri: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,\n    target_filename: targetFileName,\n    reason: existing ? 'modified' : 'new',\n  });\n}\n\nconst toArchive = [];\nfor (const d of nocoDocs) {\n  if (d.status === 'active' && d.doc_id && d.doc_id.startsWith('gdrive-') && !activeDriveDocIds.has(d.doc_id)) {\n    const nowIso = new Date().toISOString();\n    toArchive.push({\n      qdrant_url: kb.qdrant_url,\n      qdrant_collection: kb.qdrant_collection,\n      row_id: d.Id,\n      doc_id: d.doc_id,\n      title: d.title || d.doc_id,\n      run_id: 'arc-' + Date.now() + '-' + d.doc_id.slice(-6),\n      indexed_at: nowIso,\n      details: 'Файл удалён из папки Google Drive — векторы удалены из Qdrant, статус переведён в archived',\n      delete_body: { filter: { must: [{ key: 'doc_id', match: { value: d.doc_id } }] } },\n    });\n  }\n}\n\nreturn [{ json: {\n  started_at: cfg.started_at,\n  folder_id: cfg.folder_id,\n  total_in_folder: driveFiles.length,\n  has_archive: toArchive.length > 0,\n  has_sync: toSync.length > 0,\n  to_archive: toArchive,\n  to_sync: toSync,\n  skipped_unchanged: skippedUnchanged,\n  unsupported,\n} }];\n"
+      }
+    },
+    {
+      "id": "705c5403-88fb-5234-80b4-58246e73e329",
+      "name": "5. Has Removed Files?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "08ee1818-1710-5fc6-90cd-8b0e5fc7aa16",
+              "leftValue": "={{ $json.has_archive }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4667c713-8026-53b7-97d5-3a3d0d60a97e",
+      "name": "5a. Split Archive List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        -140
+      ],
+      "parameters": {
+        "jsCode": "return ($json.to_archive || []).map(x => ({ json: x }));"
+      }
+    },
+    {
+      "id": "687352f4-5e1c-5033-b88c-085ce3dea481",
+      "name": "5b. Purge Old Vectors (Qdrant)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        -140
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.qdrant_url }}/collections/{{ $json.qdrant_collection }}/points/delete?wait=true",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.delete_body) }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "16aa63a9-029b-52f8-bd68-53bcc7c17c6d",
+      "name": "5c. NocoDB: Mark Archived",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        2160,
+        -140
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "update",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "m97apbsf2fqmrbv",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "Id",
+              "fieldValue": "={{ $('5a. Split Archive List').item.json.row_id }}"
+            },
+            {
+              "fieldName": "status",
+              "fieldValue": "archived"
+            },
+            {
+              "fieldName": "indexed_at",
+              "fieldValue": "={{ $('5a. Split Archive List').item.json.indexed_at }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4ae726e2-9e27-5af7-9d57-81647d9d6c59",
+      "name": "5d. NocoDB: Log Archive",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        2400,
+        -140
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "create",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mepvorvsjb9nxzu",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "run_id",
+              "fieldValue": "={{ $('5a. Split Archive List').item.json.run_id }}"
+            },
+            {
+              "fieldName": "doc_id",
+              "fieldValue": "={{ $('5a. Split Archive List').item.json.doc_id }}"
+            },
+            {
+              "fieldName": "title",
+              "fieldValue": "={{ $('5a. Split Archive List').item.json.title }}"
+            },
+            {
+              "fieldName": "action",
+              "fieldValue": "archived"
+            },
+            {
+              "fieldName": "source_type",
+              "fieldValue": "google_drive"
+            },
+            {
+              "fieldName": "chunks_indexed",
+              "fieldValue": "=0"
+            },
+            {
+              "fieldName": "duration_ms",
+              "fieldValue": "=0"
+            },
+            {
+              "fieldName": "details",
+              "fieldValue": "={{ $('5a. Split Archive List').item.json.details }}"
+            },
+            {
+              "fieldName": "created_at_iso",
+              "fieldValue": "={{ $('5a. Split Archive List').item.json.indexed_at }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b2aade36-068d-5be3-96dc-772003b690ee",
+      "name": "5e. Merge Archive Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -140
+      ],
+      "parameters": {
+        "jsCode": "return [$('4. Compute Sync Diff').first()];"
+      }
+    },
+    {
+      "id": "20de5bbe-536a-5ec6-a0d9-079cf5b94586",
+      "name": "6. Has Files To Sync?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "56a94075-6d12-5549-be4c-e3f163965694",
+              "leftValue": "={{ $('4. Compute Sync Diff').first().json.has_sync }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9df315a3-b2c7-542d-8323-eb557ea60d5e",
+      "name": "6a. Split Files To Sync",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "return ($('4. Compute Sync Diff').first().json.to_sync || []).map(x => ({ json: x }));"
+      }
+    },
+    {
+      "id": "e3e77e11-adc0-5bef-88f7-92dc8c6b4da9",
+      "name": "6b. Google Drive: Download / Export",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        3360,
+        -100
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "lVxTxuYMDhDaVQqN",
+          "name": "Google Drive account"
+        }
+      },
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.file_id }}",
+          "mode": "id"
+        },
+        "options": {
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "text/plain",
+              "sheetsToFormat": "text/csv"
+            }
+          },
+          "binaryPropertyName": "file"
+        }
+      }
+    },
+    {
+      "id": "5c7f64c2-ca59-5a49-936b-98c168fd8b6f",
+      "name": "6c. Attach Filename & Metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3600,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "\nconst metas = $('6a. Split Files To Sync').all();\nconst items = $input.all();\nconst out = [];\nfor (let i = 0; i < items.length; i++) {\n  const meta = metas[i]?.json || items[i].json;\n  const bin = items[i].binary || {};\n  const bKey = Object.keys(bin)[0] || 'file';\n  const bObj = bin[bKey];\n  if (!bObj) continue;\n  out.push({\n    json: meta,\n    binary: { file: { ...bObj, fileName: meta.target_filename || meta.title || 'document.txt' } },\n  });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "3fbc8648-23df-501a-8414-2c801cce4f52",
+      "name": "6d. Send To KF_01 Ingestion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3840,
+        -100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "m4ZbhTUDyFvjXsi2",
+          "name": "KnowledgeFlow Webhook Auth"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.n8n_internal_url }}/webhook/knowledgeflow-ingest",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "file"
+            },
+            {
+              "name": "doc_id",
+              "value": "={{ $json.doc_id }}"
+            },
+            {
+              "name": "title",
+              "value": "={{ $json.title }}"
+            },
+            {
+              "name": "source_type",
+              "value": "google_drive"
+            },
+            {
+              "name": "source_uri",
+              "value": "={{ $json.source_uri }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 180000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 400
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "8e155660-a8a8-57c3-a01a-1f789d36ad91",
+      "name": "7. Build Sync Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4120,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst diff = $('4. Compute Sync Diff').first().json;\nlet ingested = [];\nif (diff.has_sync) {\n  try {\n    ingested = $('6d. Send To KF_01 Ingestion').all().map(x => x.json);\n  } catch (e) {\n    ingested = [];\n  }\n}\n\nconst created = ingested.filter(r => r.action === 'created');\nconst updated = ingested.filter(r => r.action === 'updated');\nconst skippedDup = ingested.filter(r => r.status === 'skipped_duplicate');\nconst errors = ingested.filter(r => r.error || (r.status !== 'ok' && r.status !== 'skipped_duplicate'));\n\nconst durationMs = Date.now() - diff.started_at;\nconst lines = [\n  `## 🔄 Синхронизация Google Drive завершена`,\n  `- **Папка:** \\`${diff.folder_id}\\``,\n  `- **Всего файлов в папке:** ${diff.total_in_folder}`,\n  `- **Добавлено новых:** ${created.length}`,\n  `- **Обновлено версий:** ${updated.length}`,\n  `- **Пропущено без изменений:** ${diff.skipped_unchanged.length} (не скачивались) + ${skippedDup.length} (идентичный SHA-256)`,\n  `- **Архивировано (удалены из Drive):** ${diff.to_archive.length}`,\n  `- **Неподдерживаемых форматов:** ${diff.unsupported.length}`,\n  `- **Ошибок:** ${errors.length}`,\n  `- **Время выполнения:** ${durationMs} мс`,\n];\n\nif (created.length + updated.length > 0) {\n  lines.push(``, `**Обработанные документы:**`);\n  for (const d of [...created, ...updated]) {\n    lines.push(`- [${d.action}] **${d.title}** — категория \\`${d.category}\\`, v${d.version}, чанков: ${d.chunks_indexed}`);\n  }\n}\nif (diff.to_archive.length > 0) {\n  lines.push(``, `**Удалены из поиска (archived):**`);\n  for (const a of diff.to_archive) lines.push(`- ${a.title} (\\`${a.doc_id}\\`)`);\n}\nif (errors.length > 0) {\n  lines.push(``, `**Ошибки:**`);\n  for (const e of errors) lines.push(`- ${JSON.stringify(e).slice(0, 200)}`);\n}\n\nreturn [{ json: {\n  status: errors.length === 0 ? 'ok' : 'partial',\n  folder_id: diff.folder_id,\n  total_in_folder: diff.total_in_folder,\n  created_count: created.length,\n  updated_count: updated.length,\n  skipped_unchanged_count: diff.skipped_unchanged.length,\n  skipped_duplicate_count: skippedDup.length,\n  archived_count: diff.to_archive.length,\n  unsupported_count: diff.unsupported.length,\n  errors_count: errors.length,\n  duration_ms: durationMs,\n  details: { created, updated, skipped_duplicate: skippedDup, archived: diff.to_archive.map(a => a.title), unsupported: diff.unsupported, errors },\n  summary_markdown: lines.join('\\n'),\n} }];\n"
+      }
+    },
+    {
+      "id": "aee1cd11-20d1-5f5a-a345-f24df82c7a08",
+      "name": "8. Respond Sync Summary",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        4360,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule: Every 15 Min": {
+      "main": [
+        [
+          {
+            "node": "0a. NocoDB: Load KB_Config (Sched)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "0a. NocoDB: Load KB_Config (Sched)": {
+      "main": [
+        [
+          {
+            "node": "0b. Resolve Sync URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "0b. Resolve Sync URL": {
+      "main": [
+        [
+          {
+            "node": "Trigger GDrive Sync Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook: Sync Google Drive": {
+      "main": [
+        [
+          {
+            "node": "0. NocoDB: Load KB_Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "0. NocoDB: Load KB_Config": {
+      "main": [
+        [
+          {
+            "node": "1. Parse Sync Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Parse Sync Config": {
+      "main": [
+        [
+          {
+            "node": "2. Google Drive: List Folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Google Drive: List Folder": {
+      "main": [
+        [
+          {
+            "node": "3. NocoDB: Fetch GDrive Docs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. NocoDB: Fetch GDrive Docs": {
+      "main": [
+        [
+          {
+            "node": "4. Compute Sync Diff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Compute Sync Diff": {
+      "main": [
+        [
+          {
+            "node": "5. Has Removed Files?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Has Removed Files?": {
+      "main": [
+        [
+          {
+            "node": "5a. Split Archive List",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "6. Has Files To Sync?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5a. Split Archive List": {
+      "main": [
+        [
+          {
+            "node": "5b. Purge Old Vectors (Qdrant)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5b. Purge Old Vectors (Qdrant)": {
+      "main": [
+        [
+          {
+            "node": "5c. NocoDB: Mark Archived",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5c. NocoDB: Mark Archived": {
+      "main": [
+        [
+          {
+            "node": "5d. NocoDB: Log Archive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5d. NocoDB: Log Archive": {
+      "main": [
+        [
+          {
+            "node": "5e. Merge Archive Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5e. Merge Archive Gate": {
+      "main": [
+        [
+          {
+            "node": "6. Has Files To Sync?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Has Files To Sync?": {
+      "main": [
+        [
+          {
+            "node": "6a. Split Files To Sync",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "7. Build Sync Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6a. Split Files To Sync": {
+      "main": [
+        [
+          {
+            "node": "6b. Google Drive: Download / Export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6b. Google Drive: Download / Export": {
+      "main": [
+        [
+          {
+            "node": "6c. Attach Filename & Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6c. Attach Filename & Metadata": {
+      "main": [
+        [
+          {
+            "node": "6d. Send To KF_01 Ingestion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6d. Send To KF_01 Ingestion": {
+      "main": [
+        [
+          {
+            "node": "7. Build Sync Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Build Sync Summary": {
+      "main": [
+        [
+          {
+            "node": "8. Respond Sync Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wf1VEEynQgMGbIqi"
+  }
+}

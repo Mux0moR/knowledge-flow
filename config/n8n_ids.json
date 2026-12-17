@@ -1,0 +1,33 @@
+{
+  "credentials": {
+    "gemini": {
+      "type": "googlePalmApi",
+      "id": "6ofF9dxGHcCFZowx",
+      "name": "Google Gemini(PaLM) Api account (neogelionix@gmail.com)"
+    },
+    "nocodb": {
+      "type": "nocoDbApiToken",
+      "id": "cXHs1hPiuFJcq7vx",
+      "name": "NocoDB Token account"
+    },
+    "gdrive": {
+      "type": "googleDriveOAuth2Api",
+      "id": "lVxTxuYMDhDaVQqN",
+      "name": "Google Drive account"
+    },
+    "webhook_auth": {
+      "type": "httpHeaderAuth",
+      "id": "m4ZbhTUDyFvjXsi2",
+      "name": "KnowledgeFlow Webhook Auth"
+    }
+  },
+  "workflows": {
+    "KF_00_Init_Qdrant": "tELx6cG3ULSVlMGR",
+    "KF_01_Ingestion_Pipeline": "pHiFvjl1X8xe4Dar",
+    "KF_01b_Upload_Form": "bE7A72HvN7N0HAmB",
+    "KF_02_RAG_Chat_Assistant": "etvYRoWI2mGWOWhU",
+    "KF_03_Analytics_Report": "AJGRprNCGFTYTTfv",
+    "KF_04_Error_Handler": "wf1VEEynQgMGbIqi",
+    "KF_05_GDrive_AutoSync": "BBM2dxgjsqwaG8NM"
+  }
+}

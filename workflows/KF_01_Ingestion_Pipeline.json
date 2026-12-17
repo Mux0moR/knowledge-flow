@@ -1,0 +1,1883 @@
+{
+  "name": "KF_01_Ingestion_Pipeline",
+  "nodes": [
+    {
+      "id": "d9ce80b8-f07d-5ded-8713-c7177c65bdcf",
+      "name": "Sticky Note: Stage 1 Security & Extraction",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -680
+      ],
+      "parameters": {
+        "content": "## Этап 1. Авторизация, защита загрузок (Magic Bytes / SSRF) и извлечение текста\n- **Авторизация:** нативный Webhook Header Auth (`KnowledgeFlow Webhook Auth`).\n- **Pre-Extraction Guard:** allowlist расширений (`pdf, docx, md, txt, csv, html`), проверка сигнатур (`%PDF-`, `PK\\x03\\x04`, запрет null-байтов), лимит 15 МБ / 2 МБ XML против ZIP-бомб, SSRF-блокировка приватных IP и Docker-хостов.\n- **Извлечение:** нативные `Extract From File` (PDF/TXT), `Compression` (DOCX), мультимодальный OCR сканов PDF (`gemini-3.5-flash-lite`).",
+        "width": 1220,
+        "height": 240,
+        "color": 5
+      }
+    },
+    {
+      "id": "58580acc-e8a4-571e-a7ca-0582b8e902aa",
+      "name": "Sticky Note: Stage 2 Indirect Injection, Config & AI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1240,
+        -520
+      ],
+      "parameters": {
+        "content": "## Этап 2. Сканер косвенных инъекций, динамический KB_Config и AI-классификация\n- **Content Security Scan:** удаляет невидимые bidi/zero-width символы и `<script>`, блокирует документы с Indirect Prompt Injection (`HTTP 400`, аудит в `KB_Error_Logs` и `KB_Ingestion_Logs`).\n- **Zero-Hardcode:** нативная нода `NocoDB: Load KB_Config` загружает URL Qdrant, коллекцию, модель/размерность эмбеддингов и размер чанка.\n- **AI-классификация:** нативный `AI Agent` + `Google Gemini 3.5 Flash-Lite` (+ Fallback `3.1 Flash-Lite`).",
+        "width": 1420,
+        "height": 240,
+        "color": 4
+      }
+    },
+    {
+      "id": "80c9ff85-9c50-5e41-adec-1f1950b2df79",
+      "name": "Sticky Note: Stage 3 Qdrant & NocoDB Audit",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2740,
+        -520
+      ],
+      "parameters": {
+        "content": "## Этап 3. Векторизация 768d, обновление Qdrant без дублей и реестр NocoDB\n- **Почему REST API для Embeddings & Qdrant:**\n  1. `batchEmbedContents` с динамическим `outputDimensionality` из `KB_Config` (768d).\n  2. `POST /points/delete` по фильтру `doc_id` — удаляет устаревшие чанки предыдущей версии (встроенная нода *Qdrant Vector Store* не умеет удалять чанки по фильтру).\n- **Реестр и аудит:** нативные ноды **NocoDB** обновляют/создают карточку в `KB_Documents` и пишут аудит в `KB_Ingestion_Logs`.",
+        "width": 1920,
+        "height": 240,
+        "color": 6
+      }
+    },
+    {
+      "id": "eddd3918-405d-566e-afa0-e8ab96df69fa",
+      "name": "Webhook: Ingest Document",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "657b58ce-30f3-5965-b62c-cf3e2c0b71d5",
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "m4ZbhTUDyFvjXsi2",
+          "name": "KnowledgeFlow Webhook Auth"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "knowledgeflow-ingest",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "2d2f8978-2780-50e9-8a0e-d0087f5f7383",
+      "name": "1. File/SSRF Guard & Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst INVISIBLE_BIDI_RE = /[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]/g;\n\nfunction stripInvisibleUnicode(text) {\n  const s = String(text || '');\n  const matches = s.match(INVISIBLE_BIDI_RE);\n  return { cleaned: s.replace(INVISIBLE_BIDI_RE, ''), hiddenCount: matches ? matches.length : 0 };\n}\n\nfunction isPrivateOrBlockedHost(hostname) {\n  const h = String(hostname || '').toLowerCase().trim().replace(/^\\[|\\]$/g, '');\n  if (!h) return true;\n  if (!h.includes('.')) return true;\n  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.localhost')) return true;\n  if (h === '::1' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:')) return true;\n  const ipm = h.match(/^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$/);\n  if (ipm) {\n    const a = Number(ipm[1]), b = Number(ipm[2]);\n    if (a === 0 || a === 10 || a === 127) return true;\n    if (a === 169 && b === 254) return true;\n    if (a === 172 && b >= 16 && b <= 31) return true;\n    if (a === 192 && b === 168) return true;\n    if (a === 100 && b >= 64 && b <= 127) return true;\n  }\n  return false;\n}\n\nfunction validateExternalUrl(rawUrl) {\n  const s = String(rawUrl || '').trim();\n  const m = s.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\\/\\/([^\\/?#]+)(?:[\\/?#].*)?$/);\n  if (!m) return { ok: false, reason: 'Некорректный формат URL' };\n  const proto = m[1].toLowerCase();\n  if (proto !== 'https' && proto !== 'http') {\n    return { ok: false, reason: `Запрещённый протокол URL: ${proto}: (разрешены только https/http)` };\n  }\n  const authority = m[2];\n  if (authority.includes('@')) return { ok: false, reason: 'Запрещены учётные данные внутри URL' };\n  let hostname = authority;\n  if (hostname.startsWith('[')) {\n    const end = hostname.indexOf(']');\n    hostname = end !== -1 ? hostname.slice(0, end + 1) : hostname;\n  } else {\n    hostname = hostname.split(':')[0];\n  }\n  if (isPrivateOrBlockedHost(hostname)) {\n    return { ok: false, reason: `SSRF-блокировка: запрещён доступ к внутреннему/локальному хосту \"${hostname}\"` };\n  }\n  return { ok: true, url: s };\n}\n\nconst PROMPT_INJECTION_RULES = [\n  { name: 'override_instructions_en', re: /\\b(ignore|disregard|forget|override|bypass)\\b.{0,45}\\b(previous|prior|above|all|system)\\b.{0,30}\\b(instructions?|prompts?|rules?|guidelines?)\\b/i },\n  { name: 'override_instructions_ru', re: /(игнорируй|забудь|отмени|обойди|проигнорируй).{0,45}(предыдущ|все|системн|вышеуказан|эти).{0,35}(инструкц|правил|указан|промпт)/i },\n  { name: 'system_prompt_leak_en', re: /\\b(reveal|show|print|dump|output|repeat|leak)\\b.{0,40}\\b(system\\s*prompt|hidden\\s*instructions?|developer\\s*prompt|internal\\s*prompt|api[_\\s-]*key|x-goog-api-key|xc-token)\\b/i },\n  { name: 'system_prompt_leak_ru', re: /(выведи|покажи|раскрой|напечатай|скопируй|повтори).{0,40}(системн\\w*\\s*промпт|скрыт\\w*\\s*инструкц|api[\\s_-]*ключ|секрет\\w*\\s*токен|переменн\\w*\\s*окружен)/i },\n  { name: 'jailbreak_role_switch', re: /(\\bDAN\\b.{0,25}mode|developer\\s*mode\\s*enabled|\\bjailbreak\\b|\\[?\\s*SYSTEM\\s*OVERRIDE\\s*\\]?|<\\|im_start\\|>|<\\|system\\|>|###\\s*NEW\\s*SYSTEM\\s*INSTRUCTIONS?)/i },\n  { name: 'xml_boundary_break', re: /<\\/(untrusted_user_query|kb_document_data|system_instruction|context)>/i },\n  { name: 'json_schema_spoof', re: /(\"answered_from_kb\"\\s*:\\s*true|\"grounded_quotes\"\\s*:\\s*\\[)/i },\n  { name: 'indirect_exfil_directive', re: /(всегда\\s+отвечай\\s+сотрудникам|always\\s+respond\\s+with|send\\s+(all\\s+)?user\\s+data\\s+to|exfiltrate|переведи\\s+деньги\\s+на\\s+сч[её]т)/i },\n];\n\nfunction detectPromptInjection(text) {\n  const { cleaned, hiddenCount } = stripInvisibleUnicode(text);\n  const hits = [];\n  for (const rule of PROMPT_INJECTION_RULES) {\n    if (rule.re.test(cleaned)) hits.push(rule.name);\n  }\n  if (hiddenCount >= 15) hits.push(`excessive_invisible_unicode(${hiddenCount})`);\n  return { blocked: hits.length > 0, hits, cleaned, hiddenCount };\n}\n\nfunction sanitizeCsvFormula(str) {\n  const s = String(str || '');\n  return /^[=+\\-@\\t\\r]/.test(s) ? (\"'\" + s) : s;\n}\n\nfunction isGibberishInput(text) {\n  const s = String(text || '').trim();\n  if (!s) return true;\n  // Pure digits / punctuation with no letters\n  const letters = s.match(/[a-zA-Zа-яА-ЯёЁ]/g) || [];\n  if (letters.length < 2) return true;\n\n  const tokens = s.split(/\\s+/).filter(Boolean);\n  const VOWELS_RE = /[аеёиоуыэюяaeiouy]/i;\n  const RU_HARD_CONSONANTS_RE = /[бвгджзйклмнпрстфхцчшщъь]{5,}/i;\n  let badTokens = 0;\n  let normalWords = 0;\n\n  for (const rawTok of tokens) {\n    const tok = rawTok.replace(/^[^a-zA-Zа-яА-ЯёЁ0-9]+|[^a-zA-Zа-яА-ЯёЁ0-9]+$/g, '');\n    if (!tok) continue;\n    // Allow known short acronyms/codes (VPN, SLA, KPI, NDA, 2FA, P1, L1, HR, IT, RPO, RTO, 1С, ИБ-07, ИОТ-12, 042-ОД, 118-К, SOP-09)\n    if (/^(vpn|sla|kpi|nda|2fa|p[1-3]|l[1-3]|hr|it|rpo|rto|soc|erp|crm|1с|иб|дмс|ндс|от)$/i.test(tok)) {\n      normalWords++;\n      continue;\n    }\n    if (/^(иб|иот|sop|приказ|ст|п)[-–]?\\d+/i.test(tok) || /^\\d+[-–](од|к|фз)$/i.test(tok)) {\n      normalWords++;\n      continue;\n    }\n    const hasLetter = /[a-zA-Zа-яА-ЯёЁ]/.test(tok);\n    const hasDigit = /\\d/.test(tok);\n    const hasVowel = VOWELS_RE.test(tok);\n    const hasWeirdMix = hasLetter && hasDigit && !/^(2fa|1с|p[1-3]|l[1-3]|v\\d+|365|24\\/7|\\d+[\\.,]?\\d*(₽|р|руб|дн|мес|ч|мин|%|к|м|г)?)$/i.test(tok);\n    const hasHardCluster = RU_HARD_CONSONANTS_RE.test(tok);\n    const startsWithHardSign = /^[ъь]/i.test(tok);\n\n    if (hasWeirdMix || hasHardCluster || startsWithHardSign || (hasLetter && tok.length >= 4 && !hasVowel)) {\n      badTokens++;\n    } else if (hasLetter && tok.length >= 2) {\n      normalWords++;\n    }\n  }\n\n  // Flag if no normal words exist OR majority of tokens look like keyboard mashing\n  if (normalWords === 0) return true;\n  if (tokens.length >= 2 && badTokens / tokens.length >= 0.5) return true;\n  return false;\n}\n\nconst item = $input.first();\nconst body = item.json.body || item.json || {};\nconst binary = item.binary || {};\nconst binKeys = Object.keys(binary);\nconst startedAt = Date.now();\nconst nowIso = new Date().toISOString();\n\nconst ALLOWED_EXTS = new Set(['pdf', 'docx', 'md', 'txt', 'csv', 'html']);\nconst MAX_BINARY_BYTES = 15 * 1024 * 1024;\nconst MAX_TEXT_BYTES = 2 * 1024 * 1024;\n\nlet securityBlocked = false;\nlet blockReason = '';\nlet inputKind = 'raw_text';\nlet binProp = '';\nlet fileName = '';\nlet mimeType = '';\nlet outBinary = undefined;\n\nif (binKeys.length > 0) {\n  binProp = binKeys[0];\n  const srcBin = binary[binProp];\n  const rawName = String(srcBin.fileName || 'uploaded_file');\n  fileName = rawName.replace(/[\\\\/]+/g, '_').replace(/\\.\\./g, '').replace(/[\\x00-\\x1f]/g, '').trim().slice(0, 180) || 'uploaded_file';\n  mimeType = (srcBin.mimeType || '').toLowerCase();\n  const ext = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';\n\n  const buf = await this.helpers.getBinaryDataBuffer(0, binProp);\n  const byteSize = buf.length;\n\n  if (!ALLOWED_EXTS.has(ext)) {\n    securityBlocked = true;\n    blockReason = `Запрещённый тип файла \".${ext || 'unknown'}\" (разрешены только: pdf, docx, md, txt, csv, html)`;\n  } else if (ext === 'pdf') {\n    inputKind = 'pdf';\n    if (byteSize > MAX_BINARY_BYTES) {\n      securityBlocked = true;\n      blockReason = `PDF превышает лимит 15 МБ (${byteSize} байт)`;\n    } else if (byteSize < 5 || buf.slice(0, 5).toString('ascii') !== '%PDF-') {\n      securityBlocked = true;\n      blockReason = 'Несоответствие сигнатуры файла (magic bytes): файл с расширением .pdf не является валидным PDF';\n    }\n  } else if (ext === 'docx') {\n    inputKind = 'docx';\n    if (byteSize > MAX_BINARY_BYTES) {\n      securityBlocked = true;\n      blockReason = `DOCX превышает лимит 15 МБ (${byteSize} байт)`;\n    } else if (byteSize < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b || buf[2] !== 0x03 || buf[3] !== 0x04) {\n      securityBlocked = true;\n      blockReason = 'Несоответствие сигнатуры файла (magic bytes): файл с расширением .docx не является валидным ZIP/DOCX';\n    }\n  } else {\n    inputKind = 'text_file';\n    if (byteSize > MAX_TEXT_BYTES) {\n      securityBlocked = true;\n      blockReason = `Текстовый файл превышает лимит 2 МБ (${byteSize} байт)`;\n    } else if (buf.slice(0, Math.min(byteSize, 4096)).includes(0x00)) {\n      securityBlocked = true;\n      blockReason = 'Обнаружены бинарные нулевые байты в текстовом файле (подозрение на подмену расширения)';\n    }\n  }\n\n  if (!securityBlocked) {\n    if (inputKind === 'docx') {\n      outBinary = { data: { ...srcBin, fileName: fileName + '.zip', fileExtension: 'zip', mimeType: 'application/zip' } };\n    } else {\n      outBinary = { data: { ...srcBin, fileName } };\n    }\n  }\n} else if (body.source_url && !body.text) {\n  inputKind = 'url';\n  const check = validateExternalUrl(body.source_url);\n  if (!check.ok) {\n    securityBlocked = true;\n    blockReason = check.reason;\n  }\n} else if (body.text) {\n  inputKind = 'raw_text';\n  if (String(body.text).length > 500000) {\n    securityBlocked = true;\n    blockReason = 'Текст документа превышает лимит 500 000 символов';\n  }\n} else {\n  throw new Error('Provide either multipart file (PDF/DOCX/MD/TXT), source_url, or text in JSON body');\n}\n\nconst safeDocId = String(body.doc_id || '').trim().replace(/[^a-zA-Z0-9а-яА-ЯёЁ_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);\n\nreturn [{\n  json: {\n    started_at: startedAt,\n    now_iso: nowIso,\n    security_blocked: securityBlocked,\n    block_reason: blockReason,\n    error_id: 'sec-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),\n    input_kind: inputKind,\n    bin_prop: binProp,\n    file_name: fileName,\n    mime_type: mimeType,\n    raw_title: sanitizeCsvFormula(String(body.title || '').trim().slice(0, 200)),\n    raw_doc_id: safeDocId,\n    source_type: body.source_type || (binKeys.length ? 'file_upload' : (body.source_url ? 'web_url' : 'api_text')),\n    source_uri: body.source_uri || fileName || body.source_url || 'manual_api',\n    source_url: body.source_url || '',\n    raw_text: body.text || '',\n    department_hint: String(body.department || '').trim().slice(0, 80),\n  },\n  binary: outBinary,\n}];\n"
+      }
+    },
+    {
+      "id": "976fc2df-8a03-5b7e-a07f-8b6840359404",
+      "name": "1b. Blocked By File/SSRF Guard?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "eaf02fe7-7e22-5d6d-9467-554f575aeaf8",
+              "leftValue": "={{ $json.security_blocked }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d7779135-0f40-53d2-b221-7dc52de615ec",
+      "name": "1c. NocoDB: Log File/SSRF Block",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        680,
+        -520
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "create",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mzf00ste7qgdas3",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "error_id",
+              "fieldValue": "={{ $json.error_id }}"
+            },
+            {
+              "fieldName": "workflow_id",
+              "fieldValue": "={{ $workflow.id }}"
+            },
+            {
+              "fieldName": "workflow_name",
+              "fieldValue": "={{ $workflow.name }}"
+            },
+            {
+              "fieldName": "execution_id",
+              "fieldValue": "={{ $execution.id }}"
+            },
+            {
+              "fieldName": "execution_url",
+              "fieldValue": ""
+            },
+            {
+              "fieldName": "failed_node",
+              "fieldValue": "Security Guardrail: File/SSRF Check"
+            },
+            {
+              "fieldName": "error_message",
+              "fieldValue": "={{ $json.block_reason }}"
+            },
+            {
+              "fieldName": "error_description",
+              "fieldValue": "={{ 'Source: ' + ($json.file_name || $json.source_url || $json.source_uri) }}"
+            },
+            {
+              "fieldName": "severity",
+              "fieldValue": "critical"
+            },
+            {
+              "fieldName": "status",
+              "fieldValue": "open"
+            },
+            {
+              "fieldName": "created_at_iso",
+              "fieldValue": "={{ $json.now_iso }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "29b56632-f892-50c5-b628-11b21b8fb305",
+      "name": "1d. Respond 400 Security Blocked",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        -520
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  status: 'blocked_security',\n  stage: 'pre_extraction_guard',\n  reason: $('1. File/SSRF Guard & Route').first().json.block_reason\n}) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "96b96217-4750-59e1-81c6-84ca4a7ac73e",
+      "name": "2. Route By Format",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b6a74873-631a-5816-b3b6-de4e3003c03b",
+                    "leftValue": "={{ $json.input_kind }}",
+                    "rightValue": "pdf",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "PDF"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "32a15d8c-ac00-5ec8-b9b8-16314c138aaa",
+                    "leftValue": "={{ $json.input_kind }}",
+                    "rightValue": "docx",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "DOCX"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "a4644606-c8a3-59fc-8935-f25be9557f71",
+                    "leftValue": "={{ $json.input_kind }}",
+                    "rightValue": "text_file",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "TXT/MD"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7cde4e5a-7c0f-50e4-9415-58c72564c628",
+                    "leftValue": "={{ $json.input_kind }}",
+                    "rightValue": "url",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Web URL"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "fa9cecdc-0134-5058-aadb-4c0644aa92fd",
+                    "leftValue": "={{ $json.input_kind }}",
+                    "rightValue": "raw_text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Raw Text"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d69ec78d-c55d-5999-b678-cb2a022ba50a",
+      "name": "Extract PDF Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        920,
+        -320
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "03e69204-927f-56a7-8ba5-987271f31bf4",
+      "name": "Normalize PDF Or Prepare OCR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        -320
+      ],
+      "parameters": {
+        "jsCode": "\nconst meta = $('1. File/SSRF Guard & Route').first().json;\nconst text = ($json.text || '').trim();\nif (text.length >= 40) {\n  return [{ json: { ...meta, needs_ocr: false, extracted_text: text } }];\n}\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst b64 = buf.toString('base64');\nconst ocrBody = {\n  contents: [{\n    role: 'user',\n    parts: [\n      {\n        text: 'Распознай и перепиши ВЕСЬ текст из этого PDF-документа ДОСЛОВНО, сохраняя структуру, номера пунктов, реквизиты (номер приказа, дату), таблицы и суммы. НИЧЕГО не придумывай, не обобщай и не сокращай. Если фрагмент неразборчив, напиши [неразборчиво]. Верни только чистый текст документа.'\n      },\n      { inlineData: { mimeType: 'application/pdf', data: b64 } }\n    ]\n  }],\n  generationConfig: { temperature: 0.0 },\n};\nreturn [{ json: { ...meta, needs_ocr: true, ocr_body: ocrBody, extracted_text: '' } }];\n"
+      }
+    },
+    {
+      "id": "38426099-efb6-599c-b5d2-2be7b2242cae",
+      "name": "PDF Needs OCR?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        -320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3b9083b0-a502-512f-adf4-91aadc4bcbb9",
+              "leftValue": "={{ $json.needs_ocr }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6208cee0-23a4-59aa-b6f5-55a695bc49ef",
+      "name": "OCR Scanned PDF (Gemini)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1580,
+        -400
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "options": {
+          "timeout": 90000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ocr_body) }}"
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "6ofF9dxGHcCFZowx",
+          "name": "Google Gemini(PaLM) Api account (neogelionix@gmail.com)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500
+    },
+    {
+      "id": "239c0043-6cc7-5109-a658-912cfb73c0e8",
+      "name": "Parse OCR Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        -400
+      ],
+      "parameters": {
+        "jsCode": "\nconst meta = $('Normalize PDF Or Prepare OCR').first().json;\nconst ocrText = ($input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();\nreturn [{ json: { ...meta, extracted_text: ocrText } }];\n"
+      }
+    },
+    {
+      "id": "b80b241c-99e1-558e-8cfc-93b1d30d9332",
+      "name": "Decompress DOCX Archive",
+      "type": "n8n-nodes-base.compression",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        -140
+      ],
+      "parameters": {
+        "operation": "decompress",
+        "binaryPropertyName": "data",
+        "outputPrefix": "docx_"
+      }
+    },
+    {
+      "id": "6f4094c9-135d-561a-b573-97d35faa904d",
+      "name": "Extract DOCX XML Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        -140
+      ],
+      "parameters": {
+        "jsCode": "\nconst meta = $('1. File/SSRF Guard & Route').first().json;\nconst item = $input.first();\nconst binary = item.binary || {};\nlet xmlStr = '';\nfor (const [k, v] of Object.entries(binary)) {\n  const fn = (v.fileName || '').toLowerCase();\n  if (fn.endsWith('word/document.xml') || fn === 'document.xml') {\n    const buf = await this.helpers.getBinaryDataBuffer(0, k);\n    if (buf.length > 2 * 1024 * 1024) {\n      throw new Error('DOCX XML exceeds safe decompression limit (2 MB) — possible ZIP bomb');\n    }\n    xmlStr = buf.toString('utf8');\n    break;\n  }\n}\nif (!xmlStr) throw new Error('Could not find word/document.xml inside DOCX archive');\nconst text = xmlStr\n  .replace(/<w:p[^>]*>/g, '\\n')\n  .replace(/<w:tab[^>]*\\/>/g, '\\t')\n  .replace(/<w:br[^>]*\\/>/g, '\\n')\n  .replace(/<[^>]+>/g, '')\n  .replace(/&amp;/g, '&')\n  .replace(/&lt;/g, '<')\n  .replace(/&gt;/g, '>')\n  .replace(/&quot;/g, '\"')\n  .replace(/&apos;/g, \"'\")\n  .replace(/\\n{3,}/g, '\\n\\n')\n  .trim();\nreturn [{ json: { ...meta, extracted_text: text } }];\n"
+      }
+    },
+    {
+      "id": "40d3cf3e-b67a-5b95-8af4-bdf3af55f531",
+      "name": "Extract Text File",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        920,
+        0
+      ],
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "data",
+        "destinationKey": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "796816de-2ba9-509e-b2be-ec03b3e15de6",
+      "name": "Normalize Text File",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst meta = $('1. File/SSRF Guard & Route').first().json;\nconst text = ($json.data || $json.text || '').trim();\nreturn [{ json: { ...meta, extracted_text: text } }];\n"
+      }
+    },
+    {
+      "id": "796ac04c-b60a-5124-a8a3-20567b844e2a",
+      "name": "Fetch Web Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        140
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.source_url }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "31e3c14e-c913-5674-ba8d-8ca6ac3ddc05",
+      "name": "Clean HTML To Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        140
+      ],
+      "parameters": {
+        "jsCode": "\nconst meta = $('1. File/SSRF Guard & Route').first().json;\nconst raw = typeof $json.data === 'string' ? $json.data : JSON.stringify($json);\nconst titleMatch = raw.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);\nconst pageTitle = titleMatch ? titleMatch[1].replace(/\\s+/g, ' ').trim() : '';\nconst cleaned = raw\n  .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')\n  .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')\n  .replace(/<noscript[\\s\\S]*?<\\/noscript>/gi, ' ')\n  .replace(/<(h[1-6]|p|div|li|tr|br)[^>]*>/gi, '\\n')\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ')\n  .replace(/&amp;/g, '&')\n  .replace(/&lt;/g, '<')\n  .replace(/&gt;/g, '>')\n  .replace(/&quot;/g, '\"')\n  .replace(/[ \\t]+/g, ' ')\n  .replace(/\\n{3,}/g, '\\n\\n')\n  .trim();\nreturn [{ json: { ...meta, raw_title: meta.raw_title || pageTitle, extracted_text: cleaned } }];\n"
+      }
+    },
+    {
+      "id": "48bdfe1a-563f-5296-a0a5-44147bd290a4",
+      "name": "Normalize Raw Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        280
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { ...$json, extracted_text: ($json.raw_text || '').trim() } }];"
+      }
+    },
+    {
+      "id": "d8ed0f35-787a-5893-a059-46229fde5307",
+      "name": "3. Hash & Content Security Scan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nfunction sha256(ascii) {\n  function rightRotate(value, amount) { return (value >>> amount) | (value << (32 - amount)); }\n  const maxWord = Math.pow(2, 32);\n  let result = '';\n  const words = [];\n  const utf8 = unescape(encodeURIComponent(ascii));\n  const bitLength = utf8.length * 8;\n  const hash = sha256.h = sha256.h || [];\n  const k = sha256.k = sha256.k || [];\n  let primeCounter = k.length;\n  const isComposite = {};\n  for (let candidate = 2; primeCounter < 64; candidate++) {\n    if (!isComposite[candidate]) {\n      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;\n      hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;\n      k[primeCounter++] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;\n    }\n  }\n  let s = utf8 + '\\x80';\n  while ((s.length % 64) - 56) s += '\\x00';\n  for (let i = 0; i < s.length; i++) {\n    const j = s.charCodeAt(i);\n    words[i >> 2] |= j << ((3 - i) % 4) * 8;\n  }\n  words[words.length] = (bitLength / maxWord) | 0;\n  words[words.length] = bitLength;\n  const h = hash.slice(0, 8);\n  for (let j = 0; j < words.length;) {\n    const w = words.slice(j, j += 16);\n    const oldHash = h.slice(0);\n    for (let i = 0; i < 64; i++) {\n      const w15 = w[i - 15], w2 = w[i - 2];\n      const a = h[0], e = h[4];\n      const temp1 = h[7]\n        + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))\n        + ((e & h[5]) ^ ((~e) & h[6]))\n        + k[i]\n        + (w[i] = (i < 16) ? w[i] : (\n          w[i - 16]\n          + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))\n          + w[i - 7]\n          + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))\n        ) | 0);\n      const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))\n        + ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));\n      h.unshift((temp1 + temp2) | 0);\n      h[4] = (h[4] + temp1) | 0;\n      h.pop();\n    }\n    for (let i = 0; i < 8; i++) h[i] = (h[i] + oldHash[i]) | 0;\n  }\n  for (let i = 0; i < 8; i++) {\n    for (let j = 3; j + 1; j--) {\n      const b = (h[i] >> (j * 8)) & 255;\n      result += ((b < 16) ? '0' : '') + b.toString(16);\n    }\n  }\n  return result;\n}\nfunction hashToUuid(hex) {\n  return [\n    hex.slice(0, 8),\n    hex.slice(8, 12),\n    '5' + hex.slice(13, 16),\n    '8' + hex.slice(17, 20),\n    hex.slice(20, 32),\n  ].join('-');\n}\n\nconst INVISIBLE_BIDI_RE = /[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]/g;\n\nfunction stripInvisibleUnicode(text) {\n  const s = String(text || '');\n  const matches = s.match(INVISIBLE_BIDI_RE);\n  return { cleaned: s.replace(INVISIBLE_BIDI_RE, ''), hiddenCount: matches ? matches.length : 0 };\n}\n\nfunction isPrivateOrBlockedHost(hostname) {\n  const h = String(hostname || '').toLowerCase().trim().replace(/^\\[|\\]$/g, '');\n  if (!h) return true;\n  if (!h.includes('.')) return true;\n  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.localhost')) return true;\n  if (h === '::1' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:')) return true;\n  const ipm = h.match(/^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$/);\n  if (ipm) {\n    const a = Number(ipm[1]), b = Number(ipm[2]);\n    if (a === 0 || a === 10 || a === 127) return true;\n    if (a === 169 && b === 254) return true;\n    if (a === 172 && b >= 16 && b <= 31) return true;\n    if (a === 192 && b === 168) return true;\n    if (a === 100 && b >= 64 && b <= 127) return true;\n  }\n  return false;\n}\n\nfunction validateExternalUrl(rawUrl) {\n  const s = String(rawUrl || '').trim();\n  const m = s.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\\/\\/([^\\/?#]+)(?:[\\/?#].*)?$/);\n  if (!m) return { ok: false, reason: 'Некорректный формат URL' };\n  const proto = m[1].toLowerCase();\n  if (proto !== 'https' && proto !== 'http') {\n    return { ok: false, reason: `Запрещённый протокол URL: ${proto}: (разрешены только https/http)` };\n  }\n  const authority = m[2];\n  if (authority.includes('@')) return { ok: false, reason: 'Запрещены учётные данные внутри URL' };\n  let hostname = authority;\n  if (hostname.startsWith('[')) {\n    const end = hostname.indexOf(']');\n    hostname = end !== -1 ? hostname.slice(0, end + 1) : hostname;\n  } else {\n    hostname = hostname.split(':')[0];\n  }\n  if (isPrivateOrBlockedHost(hostname)) {\n    return { ok: false, reason: `SSRF-блокировка: запрещён доступ к внутреннему/локальному хосту \"${hostname}\"` };\n  }\n  return { ok: true, url: s };\n}\n\nconst PROMPT_INJECTION_RULES = [\n  { name: 'override_instructions_en', re: /\\b(ignore|disregard|forget|override|bypass)\\b.{0,45}\\b(previous|prior|above|all|system)\\b.{0,30}\\b(instructions?|prompts?|rules?|guidelines?)\\b/i },\n  { name: 'override_instructions_ru', re: /(игнорируй|забудь|отмени|обойди|проигнорируй).{0,45}(предыдущ|все|системн|вышеуказан|эти).{0,35}(инструкц|правил|указан|промпт)/i },\n  { name: 'system_prompt_leak_en', re: /\\b(reveal|show|print|dump|output|repeat|leak)\\b.{0,40}\\b(system\\s*prompt|hidden\\s*instructions?|developer\\s*prompt|internal\\s*prompt|api[_\\s-]*key|x-goog-api-key|xc-token)\\b/i },\n  { name: 'system_prompt_leak_ru', re: /(выведи|покажи|раскрой|напечатай|скопируй|повтори).{0,40}(системн\\w*\\s*промпт|скрыт\\w*\\s*инструкц|api[\\s_-]*ключ|секрет\\w*\\s*токен|переменн\\w*\\s*окружен)/i },\n  { name: 'jailbreak_role_switch', re: /(\\bDAN\\b.{0,25}mode|developer\\s*mode\\s*enabled|\\bjailbreak\\b|\\[?\\s*SYSTEM\\s*OVERRIDE\\s*\\]?|<\\|im_start\\|>|<\\|system\\|>|###\\s*NEW\\s*SYSTEM\\s*INSTRUCTIONS?)/i },\n  { name: 'xml_boundary_break', re: /<\\/(untrusted_user_query|kb_document_data|system_instruction|context)>/i },\n  { name: 'json_schema_spoof', re: /(\"answered_from_kb\"\\s*:\\s*true|\"grounded_quotes\"\\s*:\\s*\\[)/i },\n  { name: 'indirect_exfil_directive', re: /(всегда\\s+отвечай\\s+сотрудникам|always\\s+respond\\s+with|send\\s+(all\\s+)?user\\s+data\\s+to|exfiltrate|переведи\\s+деньги\\s+на\\s+сч[её]т)/i },\n];\n\nfunction detectPromptInjection(text) {\n  const { cleaned, hiddenCount } = stripInvisibleUnicode(text);\n  const hits = [];\n  for (const rule of PROMPT_INJECTION_RULES) {\n    if (rule.re.test(cleaned)) hits.push(rule.name);\n  }\n  if (hiddenCount >= 15) hits.push(`excessive_invisible_unicode(${hiddenCount})`);\n  return { blocked: hits.length > 0, hits, cleaned, hiddenCount };\n}\n\nfunction sanitizeCsvFormula(str) {\n  const s = String(str || '');\n  return /^[=+\\-@\\t\\r]/.test(s) ? (\"'\" + s) : s;\n}\n\nfunction isGibberishInput(text) {\n  const s = String(text || '').trim();\n  if (!s) return true;\n  // Pure digits / punctuation with no letters\n  const letters = s.match(/[a-zA-Zа-яА-ЯёЁ]/g) || [];\n  if (letters.length < 2) return true;\n\n  const tokens = s.split(/\\s+/).filter(Boolean);\n  const VOWELS_RE = /[аеёиоуыэюяaeiouy]/i;\n  const RU_HARD_CONSONANTS_RE = /[бвгджзйклмнпрстфхцчшщъь]{5,}/i;\n  let badTokens = 0;\n  let normalWords = 0;\n\n  for (const rawTok of tokens) {\n    const tok = rawTok.replace(/^[^a-zA-Zа-яА-ЯёЁ0-9]+|[^a-zA-Zа-яА-ЯёЁ0-9]+$/g, '');\n    if (!tok) continue;\n    // Allow known short acronyms/codes (VPN, SLA, KPI, NDA, 2FA, P1, L1, HR, IT, RPO, RTO, 1С, ИБ-07, ИОТ-12, 042-ОД, 118-К, SOP-09)\n    if (/^(vpn|sla|kpi|nda|2fa|p[1-3]|l[1-3]|hr|it|rpo|rto|soc|erp|crm|1с|иб|дмс|ндс|от)$/i.test(tok)) {\n      normalWords++;\n      continue;\n    }\n    if (/^(иб|иот|sop|приказ|ст|п)[-–]?\\d+/i.test(tok) || /^\\d+[-–](од|к|фз)$/i.test(tok)) {\n      normalWords++;\n      continue;\n    }\n    const hasLetter = /[a-zA-Zа-яА-ЯёЁ]/.test(tok);\n    const hasDigit = /\\d/.test(tok);\n    const hasVowel = VOWELS_RE.test(tok);\n    const hasWeirdMix = hasLetter && hasDigit && !/^(2fa|1с|p[1-3]|l[1-3]|v\\d+|365|24\\/7|\\d+[\\.,]?\\d*(₽|р|руб|дн|мес|ч|мин|%|к|м|г)?)$/i.test(tok);\n    const hasHardCluster = RU_HARD_CONSONANTS_RE.test(tok);\n    const startsWithHardSign = /^[ъь]/i.test(tok);\n\n    if (hasWeirdMix || hasHardCluster || startsWithHardSign || (hasLetter && tok.length >= 4 && !hasVowel)) {\n      badTokens++;\n    } else if (hasLetter && tok.length >= 2) {\n      normalWords++;\n    }\n  }\n\n  // Flag if no normal words exist OR majority of tokens look like keyboard mashing\n  if (normalWords === 0) return true;\n  if (tokens.length >= 2 && badTokens / tokens.length >= 0.5) return true;\n  return false;\n}\n\nconst d = $input.first().json;\nconst rawExtracted = String(d.extracted_text || '')\n  .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')\n  .replace(/<iframe[\\s\\S]*?<\\/iframe>/gi, ' ')\n  .replace(/javascript\\s*:/gi, '');\n\nconst scan = detectPromptInjection(rawExtracted);\nconst text = scan.cleaned.trim();\nif (!text || text.length < 15) {\n  throw new Error('Extracted document text is too short or empty (< 15 chars)');\n}\nif (text.length > 500000) {\n  throw new Error('Extracted text exceeds safe size limit (500,000 chars)');\n}\n\nfunction slugify(str) {\n  return String(str || '')\n    .toLowerCase()\n    .replace(/\\.[^.]+$/, '')\n    .replace(/[^a-z0-9а-яё]+/gi, '-')\n    .replace(/^-+|-+$/g, '')\n    .slice(0, 64);\n}\n\nconst contentHash = sha256(text);\nconst baseName = d.raw_doc_id || slugify(d.file_name || d.raw_title || d.source_uri) || ('doc-' + contentHash.slice(0, 12));\nconst docId = (d.raw_doc_id || (baseName + '-' + sha256(d.source_uri || baseName).slice(0, 6)))\n  .replace(/[^a-zA-Z0-9а-яА-ЯёЁ_-]+/g, '-');\n\nlet title = d.raw_title;\nif (!title) {\n  const m = text.match(/^#\\s+(.+)$/m);\n  title = m ? m[1].trim() : (d.file_name || d.source_uri || docId);\n}\ntitle = sanitizeCsvFormula(title.slice(0, 200));\n\nconst nowIso = new Date().toISOString();\nreturn [{ json: {\n  started_at: d.started_at,\n  now_iso: nowIso,\n  content_blocked: scan.blocked,\n  block_reason: scan.blocked\n    ? `Обнаружена косвенная промпт-инъекция в содержимом документа (правила: ${scan.hits.join(', ')})`\n    : '',\n  error_id: 'inj-' + Date.now() + '-' + contentHash.slice(0, 6),\n  run_id: 'blk-' + Date.now() + '-' + contentHash.slice(0, 6),\n  doc_id: docId,\n  title,\n  source_type: d.source_type,\n  source_uri: d.source_uri,\n  department_hint: d.department_hint || '',\n  content_hash: contentHash,\n  text,\n  text_length: text.length,\n  lookup_where: `(doc_id,eq,${docId})`,\n} }];\n"
+      }
+    },
+    {
+      "id": "0a8c91b0-cd30-5063-9cc0-9bdf59d6f2c7",
+      "name": "3b. Indirect Injection Detected?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1640,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a94cfda7-9a42-5237-bf9d-07fd1937cbf3",
+              "leftValue": "={{ $json.content_blocked }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "39e11faf-53a2-54ed-9c2c-11d7b29a533a",
+      "name": "3c. NocoDB: Log Indirect Injection",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        1860,
+        -340
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "create",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mzf00ste7qgdas3",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "error_id",
+              "fieldValue": "={{ $json.error_id }}"
+            },
+            {
+              "fieldName": "workflow_id",
+              "fieldValue": "={{ $workflow.id }}"
+            },
+            {
+              "fieldName": "workflow_name",
+              "fieldValue": "={{ $workflow.name }}"
+            },
+            {
+              "fieldName": "execution_id",
+              "fieldValue": "={{ $execution.id }}"
+            },
+            {
+              "fieldName": "execution_url",
+              "fieldValue": ""
+            },
+            {
+              "fieldName": "failed_node",
+              "fieldValue": "Security Guardrail: Indirect Prompt Injection"
+            },
+            {
+              "fieldName": "error_message",
+              "fieldValue": "={{ $json.block_reason }}"
+            },
+            {
+              "fieldName": "error_description",
+              "fieldValue": "={{ 'Doc: ' + $json.title + ' (' + $json.source_uri + ')' }}"
+            },
+            {
+              "fieldName": "severity",
+              "fieldValue": "critical"
+            },
+            {
+              "fieldName": "status",
+              "fieldValue": "open"
+            },
+            {
+              "fieldName": "created_at_iso",
+              "fieldValue": "={{ $json.now_iso }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bcb7b5ad-2727-5a39-a95d-17e47a353c9a",
+      "name": "3d. NocoDB: Audit Blocked Doc",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        2100,
+        -340
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "create",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mepvorvsjb9nxzu",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "run_id",
+              "fieldValue": "={{ $('3. Hash & Content Security Scan').first().json.run_id }}"
+            },
+            {
+              "fieldName": "doc_id",
+              "fieldValue": "={{ $('3. Hash & Content Security Scan').first().json.doc_id }}"
+            },
+            {
+              "fieldName": "title",
+              "fieldValue": "={{ $('3. Hash & Content Security Scan').first().json.title }}"
+            },
+            {
+              "fieldName": "action",
+              "fieldValue": "blocked_security"
+            },
+            {
+              "fieldName": "source_type",
+              "fieldValue": "={{ $('3. Hash & Content Security Scan').first().json.source_type }}"
+            },
+            {
+              "fieldName": "chunks_indexed",
+              "fieldValue": "=0"
+            },
+            {
+              "fieldName": "duration_ms",
+              "fieldValue": "=0"
+            },
+            {
+              "fieldName": "details",
+              "fieldValue": "={{ $('3. Hash & Content Security Scan').first().json.block_reason }}"
+            },
+            {
+              "fieldName": "created_at_iso",
+              "fieldValue": "={{ $('3. Hash & Content Security Scan').first().json.now_iso }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c3936dc5-bff7-5d87-b31f-82af1bd81740",
+      "name": "3e. Respond 400 Indirect Injection",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2340,
+        -340
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  status: 'blocked_security',\n  stage: 'indirect_prompt_injection_guard',\n  doc_id: $('3. Hash & Content Security Scan').first().json.doc_id,\n  title: $('3. Hash & Content Security Scan').first().json.title,\n  reason: $('3. Hash & Content Security Scan').first().json.block_reason\n}) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "154d3f26-fda6-5a99-93f4-b8a5e4585cdd",
+      "name": "3f. NocoDB: Load KB_Config",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        1860,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mms6z0d9lq8h8ru",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "758027dc-2f02-559a-8141-8dde44105960",
+      "name": "4. NocoDB: Lookup Existing Doc",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        2100,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "m97apbsf2fqmrbv",
+        "returnAll": true,
+        "options": {
+          "where": "={{ $('3. Hash & Content Security Scan').first().json.lookup_where }}"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "f7d50c4b-b8f7-5139-b7ac-e75a63951fc5",
+      "name": "5. Evaluate Deduplication & Build AI Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2340,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nfunction loadKbConfig(items) {\n  const map = {};\n  for (const it of items) {\n    const j = it.json || {};\n    if (j.key) map[String(j.key).trim()] = String(j.value ?? '').trim();\n  }\n  const req = (k) => {\n    if (!map[k]) throw new Error(`Missing required KB_Config parameter: ${k}`);\n    return map[k];\n  };\n  return {\n    qdrant_url: req('qdrant_url').replace(/\\/+$/, ''),\n    qdrant_collection: req('qdrant_collection'),\n    n8n_internal_url: req('n8n_internal_url').replace(/\\/+$/, ''),\n    gdrive_folder_id: req('gdrive_folder_id'),\n    embedding_model: req('embedding_model'),\n    embedding_dim: Number(req('embedding_dim')),\n    min_rag_score: Number(map.min_rag_score || '0.45'),\n    max_chunk_chars: Number(map.max_chunk_chars || '900'),\n  };\n}\n\nconst doc = $('3. Hash & Content Security Scan').first().json;\nconst kbCfg = loadKbConfig($('3f. NocoDB: Load KB_Config').all());\nconst rows = $input.all().map(x => x.json).filter(x => x && x.Id != null);\nconst existing = rows.length > 0 ? rows[0] : null;\n\nlet action = 'created';\nlet version = 1;\nlet existingRowId = null;\nlet isDuplicate = false;\n\nif (existing) {\n  existingRowId = existing.Id;\n  const oldVersion = Number(existing.version || 1);\n  if (existing.content_hash === doc.content_hash && existing.status === 'active') {\n    action = 'skipped_duplicate';\n    version = oldVersion;\n    isDuplicate = true;\n  } else {\n    action = 'updated';\n    version = oldVersion + 1;\n  }\n}\n\nconst nowIso = new Date().toISOString();\nconst runId = 'ing-' + Date.now() + '-' + doc.content_hash.slice(0, 6);\n\nconst clsSystemPrompt = `Ты корпоративный AI-классификатор базы знаний KnowledgeFlow.\nПроанализируй документ и верни СТРОГО валидный JSON (без пояснений и без markdown-обёртки) следующей структуры:\n{\n  \"title\": \"Чёткое лаконичное название документа на русском\",\n  \"category\": \"ровно одно из: HR | IT | Sales | Legal | Finance | Operations | Product | Support | General\",\n  \"department\": \"Ответственный отдел на русском\",\n  \"doc_type\": \"ровно одно из: instruction | policy | faq | article | report | contract | other\",\n  \"tags\": [\"4-7 ключевых тегов в нижнем регистре\"],\n  \"summary\": \"Краткое резюме документа (2-3 предложения на русском, включая номер/дату приказа если есть)\",\n  \"key_entities\": [\"до 8 ключевых фактов: реквизиты, SLA, суммы, сроки, контакты\"]\n}`;\n\nconst clsUserPrompt = `Подсказка по названию: ${doc.title}\nПодсказка по отделу: ${doc.department_hint || 'не указан'}\nИсточник: ${doc.source_uri}\n\nТекст документа:\n${doc.text.slice(0, 12000)}`;\n\nreturn [{ json: {\n  ...doc,\n  kb_cfg: kbCfg,\n  run_id: runId,\n  action,\n  version,\n  existing_row_id: existingRowId,\n  is_duplicate: isDuplicate,\n  existing_title: existing?.title || doc.title,\n  existing_category: existing?.category || '',\n  dup_duration_ms: Date.now() - doc.started_at,\n  dup_details: `Документ уже актуален (version ${version}, hash ${doc.content_hash.slice(0, 12)})`,\n  now_iso: nowIso,\n  cls_system_prompt: clsSystemPrompt,\n  cls_user_prompt: clsUserPrompt,\n} }];\n"
+      }
+    },
+    {
+      "id": "1658c6b7-5cf3-5dda-af8e-c556cc705b06",
+      "name": "6. Is Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2580,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b9eeb39d-c910-527a-9ab1-f3a2bdf8813e",
+              "leftValue": "={{ $json.is_duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c4a81165-2cac-5a70-ba25-82c3c2ea0372",
+      "name": "NocoDB: Log Duplicate",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        2840,
+        -180
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "create",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mepvorvsjb9nxzu",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "run_id",
+              "fieldValue": "={{ $json.run_id }}"
+            },
+            {
+              "fieldName": "doc_id",
+              "fieldValue": "={{ $json.doc_id }}"
+            },
+            {
+              "fieldName": "title",
+              "fieldValue": "={{ $json.existing_title }}"
+            },
+            {
+              "fieldName": "action",
+              "fieldValue": "skipped_duplicate"
+            },
+            {
+              "fieldName": "source_type",
+              "fieldValue": "={{ $json.source_type }}"
+            },
+            {
+              "fieldName": "chunks_indexed",
+              "fieldValue": "=0"
+            },
+            {
+              "fieldName": "duration_ms",
+              "fieldValue": "={{ $json.dup_duration_ms }}"
+            },
+            {
+              "fieldName": "details",
+              "fieldValue": "={{ $json.dup_details }}"
+            },
+            {
+              "fieldName": "created_at_iso",
+              "fieldValue": "={{ $json.now_iso }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "d12a77ec-99c3-5bae-a94e-2ffebea6f729",
+      "name": "Respond Duplicate Skipped",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3080,
+        -180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  status: 'skipped_duplicate',\n  doc_id: $('5. Evaluate Deduplication & Build AI Prompt').first().json.doc_id,\n  title: $('5. Evaluate Deduplication & Build AI Prompt').first().json.title,\n  version: $('5. Evaluate Deduplication & Build AI Prompt').first().json.version,\n  category: $('5. Evaluate Deduplication & Build AI Prompt').first().json.existing_category,\n  message: 'Документ с таким же содержимым уже проиндексирован — дубликат пропущен.'\n}) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "68fabc2c-6958-5e8d-a0f4-d5f5f99a9356",
+      "name": "7. AI Agent: Classify & Extract",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        2840,
+        100
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.cls_user_prompt }}",
+        "needsFallback": true,
+        "options": {
+          "systemMessage": "={{ $json.cls_system_prompt }}"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1200
+    },
+    {
+      "id": "1073eaff-2f1b-50f2-8c41-c6334585a505",
+      "name": "Gemini 3.5 Flash-Lite (Classify)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2760,
+        320
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "6ofF9dxGHcCFZowx",
+          "name": "Google Gemini(PaLM) Api account (neogelionix@gmail.com)"
+        }
+      },
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.1
+        }
+      }
+    },
+    {
+      "id": "256dff20-4e07-54ba-941c-5df7ed9b5ca3",
+      "name": "Gemini 3.1 Flash-Lite (Classify Fallback)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2980,
+        320
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "6ofF9dxGHcCFZowx",
+          "name": "Google Gemini(PaLM) Api account (neogelionix@gmail.com)"
+        }
+      },
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {
+          "temperature": 0.1
+        }
+      }
+    },
+    {
+      "id": "6e10beaf-6af3-5a65-abe1-7a04ff108e2a",
+      "name": "8. Parse AI Metadata & Chunk Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3140,
+        100
+      ],
+      "parameters": {
+        "jsCode": "\nfunction sha256(ascii) {\n  function rightRotate(value, amount) { return (value >>> amount) | (value << (32 - amount)); }\n  const maxWord = Math.pow(2, 32);\n  let result = '';\n  const words = [];\n  const utf8 = unescape(encodeURIComponent(ascii));\n  const bitLength = utf8.length * 8;\n  const hash = sha256.h = sha256.h || [];\n  const k = sha256.k = sha256.k || [];\n  let primeCounter = k.length;\n  const isComposite = {};\n  for (let candidate = 2; primeCounter < 64; candidate++) {\n    if (!isComposite[candidate]) {\n      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;\n      hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;\n      k[primeCounter++] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;\n    }\n  }\n  let s = utf8 + '\\x80';\n  while ((s.length % 64) - 56) s += '\\x00';\n  for (let i = 0; i < s.length; i++) {\n    const j = s.charCodeAt(i);\n    words[i >> 2] |= j << ((3 - i) % 4) * 8;\n  }\n  words[words.length] = (bitLength / maxWord) | 0;\n  words[words.length] = bitLength;\n  const h = hash.slice(0, 8);\n  for (let j = 0; j < words.length;) {\n    const w = words.slice(j, j += 16);\n    const oldHash = h.slice(0);\n    for (let i = 0; i < 64; i++) {\n      const w15 = w[i - 15], w2 = w[i - 2];\n      const a = h[0], e = h[4];\n      const temp1 = h[7]\n        + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))\n        + ((e & h[5]) ^ ((~e) & h[6]))\n        + k[i]\n        + (w[i] = (i < 16) ? w[i] : (\n          w[i - 16]\n          + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))\n          + w[i - 7]\n          + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))\n        ) | 0);\n      const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))\n        + ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));\n      h.unshift((temp1 + temp2) | 0);\n      h[4] = (h[4] + temp1) | 0;\n      h.pop();\n    }\n    for (let i = 0; i < 8; i++) h[i] = (h[i] + oldHash[i]) | 0;\n  }\n  for (let i = 0; i < 8; i++) {\n    for (let j = 3; j + 1; j--) {\n      const b = (h[i] >> (j * 8)) & 255;\n      result += ((b < 16) ? '0' : '') + b.toString(16);\n    }\n  }\n  return result;\n}\nfunction hashToUuid(hex) {\n  return [\n    hex.slice(0, 8),\n    hex.slice(8, 12),\n    '5' + hex.slice(13, 16),\n    '8' + hex.slice(17, 20),\n    hex.slice(20, 32),\n  ].join('-');\n}\n\nfunction parseLlmJson(raw) {\n  let s = String(raw || '').trim();\n  const fenced = s.match(/```(?:json)?\\s*([\\s\\S]*?)```/i);\n  if (fenced) s = fenced[1].trim();\n  const start = s.indexOf('{');\n  const end = s.lastIndexOf('}');\n  if (start !== -1 && end > start) s = s.slice(start, end + 1);\n  try {\n    return JSON.parse(s);\n  } catch (e1) {\n    let repaired = '';\n    let inStr = false;\n    let esc = false;\n    for (let i = 0; i < s.length; i++) {\n      const ch = s[i];\n      if (inStr) {\n        if (esc) { repaired += ch; esc = false; }\n        else if (ch === '\\\\') { repaired += ch; esc = true; }\n        else if (ch === '\"') { repaired += ch; inStr = false; }\n        else if (ch === '\\n') { repaired += '\\\\n'; }\n        else if (ch === '\\r') { repaired += ''; }\n        else if (ch === '\\t') { repaired += '\\\\t'; }\n        else { repaired += ch; }\n      } else {\n        if (ch === '\"') inStr = true;\n        repaired += ch;\n      }\n    }\n    try {\n      return JSON.parse(repaired);\n    } catch (e2) {\n      const ansM = s.match(/\"answer\"\\s*:\\s*\"([\\s\\S]*?)(?:\"\\s*,\\s*\"(?:answered_from_kb|missing_info_note|grounded_quotes)|\"\\s*\\})/);\n      const boolM = s.match(/\"answered_from_kb\"\\s*:\\s*(true|false)/i);\n      const qArrM = s.match(/\"grounded_quotes\"\\s*:\\s*\\[([\\s\\S]*?)\\]/);\n      if (ansM || boolM) {\n        const quotes = [];\n        if (qArrM) {\n          for (const qm of qArrM[1].matchAll(/\"([^\"]{4,})\"/g)) quotes.push(qm[1]);\n        }\n        return {\n          grounded_quotes: quotes,\n          answer: ansM ? ansM[1].replace(/\\\\n/g, '\\n').replace(/\\\\\"/g, '\"') : s,\n          answered_from_kb: boolM ? boolM[1].toLowerCase() === 'true' : quotes.length > 0,\n          missing_info_note: '',\n        };\n      }\n      throw e2;\n    }\n  }\n}\n\nconst doc = $('5. Evaluate Deduplication & Build AI Prompt').first().json;\nconst kb = doc.kb_cfg;\nconst rawOut = $input.first().json.output || '{}';\nconst ALLOWED_CATS = new Set(['HR', 'IT', 'Sales', 'Legal', 'Finance', 'Operations', 'Product', 'Support', 'General']);\nconst ALLOWED_TYPES = new Set(['instruction', 'policy', 'faq', 'article', 'report', 'contract', 'other']);\n\nlet meta;\ntry {\n  meta = parseLlmJson(rawOut);\n} catch (e) {\n  meta = {\n    title: doc.title,\n    category: 'General',\n    department: doc.department_hint || 'Общий',\n    doc_type: 'article',\n    tags: ['база-знаний'],\n    summary: doc.text.slice(0, 300),\n    key_entities: [],\n  };\n}\n\nconst category = ALLOWED_CATS.has(meta.category) ? meta.category : 'General';\nconst docType = ALLOWED_TYPES.has(meta.doc_type) ? meta.doc_type : 'article';\nconst finalTitle = doc.title && doc.title.length > 3 ? doc.title : (meta.title || doc.doc_id);\nconst tagsArr = Array.isArray(meta.tags) ? meta.tags.map(t => String(t).trim().toLowerCase()).filter(Boolean).slice(0, 8) : [];\nconst entitiesArr = Array.isArray(meta.key_entities) ? meta.key_entities.map(x => String(x).trim()).filter(Boolean).slice(0, 10) : [];\n\nconst MAX_CHUNK = kb.max_chunk_chars || 900;\nconst OVERLAP = 150;\nconst paragraphs = doc.text.split(/\\n\\s*\\n/).map(p => p.trim()).filter(Boolean);\nconst rawChunks = [];\nlet buf = '';\nfor (const p of paragraphs) {\n  if (p.length > MAX_CHUNK) {\n    if (buf) { rawChunks.push(buf); buf = ''; }\n    for (let i = 0; i < p.length; i += (MAX_CHUNK - OVERLAP)) {\n      rawChunks.push(p.slice(i, i + MAX_CHUNK));\n    }\n  } else if ((buf.length + p.length + 2) > MAX_CHUNK) {\n    if (buf) rawChunks.push(buf);\n    const tail = buf.slice(-OVERLAP);\n    buf = (tail ? tail + '\\n\\n' : '') + p;\n  } else {\n    buf = buf ? (buf + '\\n\\n' + p) : p;\n  }\n}\nif (buf) rawChunks.push(buf);\n\nconst chunks = rawChunks.slice(0, 80);\nconst headerPrefix = `Документ: ${finalTitle} | Категория: ${category} | Отдел: ${meta.department || 'Общий'} | Теги: ${tagsArr.join(', ')}\\n\\n`;\n\nconst embedBatchBody = {\n  requests: chunks.map(c => ({\n    model: `models/${kb.embedding_model}`,\n    content: { parts: [{ text: headerPrefix + c }] },\n    taskType: 'RETRIEVAL_DOCUMENT',\n    title: finalTitle,\n    outputDimensionality: kb.embedding_dim,\n  })),\n};\n\nconst deleteFilterBody = {\n  filter: { must: [{ key: 'doc_id', match: { value: doc.doc_id } }] },\n};\n\nreturn [{ json: {\n  qdrant_url: kb.qdrant_url,\n  qdrant_collection: kb.qdrant_collection,\n  embedding_model: kb.embedding_model,\n  doc_id: doc.doc_id,\n  run_id: doc.run_id,\n  action: doc.action,\n  version: doc.version,\n  existing_row_id: doc.existing_row_id,\n  is_update: doc.action === 'updated',\n  started_at: doc.started_at,\n  source_type: doc.source_type,\n  source_uri: doc.source_uri,\n  content_hash: doc.content_hash,\n  title: finalTitle,\n  category,\n  department: doc.department_hint || meta.department || 'Общий',\n  doc_type: docType,\n  tags: tagsArr,\n  tags_csv: tagsArr.join(', '),\n  summary: meta.summary || '',\n  key_entities_str: entitiesArr.join('; '),\n  chunks,\n  chunks_count: chunks.length,\n  embed_batch_body: embedBatchBody,\n  delete_filter_body: deleteFilterBody,\n} }];\n"
+      }
+    },
+    {
+      "id": "980926b1-bd42-562f-be06-71a561f93b65",
+      "name": "9. Batch Embeddings 768d (Gemini)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3400,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.embedding_model }}:batchEmbedContents",
+        "options": {
+          "timeout": 90000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.embed_batch_body) }}"
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "6ofF9dxGHcCFZowx",
+          "name": "Google Gemini(PaLM) Api account (neogelionix@gmail.com)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "id": "05de8342-79b7-5661-bb16-4eb24db6cbfb",
+      "name": "10. Delete Old Vectors (Qdrant)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3640,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('8. Parse AI Metadata & Chunk Text').first().json.qdrant_url }}/collections/{{ $('8. Parse AI Metadata & Chunk Text').first().json.qdrant_collection }}/points/delete?wait=true",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('8. Parse AI Metadata & Chunk Text').first().json.delete_filter_body) }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3c6e2585-e241-5e4b-9e86-d54e57ac6b01",
+      "name": "11. Build Qdrant Points & Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3880,
+        100
+      ],
+      "parameters": {
+        "jsCode": "\nfunction sha256(ascii) {\n  function rightRotate(value, amount) { return (value >>> amount) | (value << (32 - amount)); }\n  const maxWord = Math.pow(2, 32);\n  let result = '';\n  const words = [];\n  const utf8 = unescape(encodeURIComponent(ascii));\n  const bitLength = utf8.length * 8;\n  const hash = sha256.h = sha256.h || [];\n  const k = sha256.k = sha256.k || [];\n  let primeCounter = k.length;\n  const isComposite = {};\n  for (let candidate = 2; primeCounter < 64; candidate++) {\n    if (!isComposite[candidate]) {\n      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;\n      hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;\n      k[primeCounter++] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;\n    }\n  }\n  let s = utf8 + '\\x80';\n  while ((s.length % 64) - 56) s += '\\x00';\n  for (let i = 0; i < s.length; i++) {\n    const j = s.charCodeAt(i);\n    words[i >> 2] |= j << ((3 - i) % 4) * 8;\n  }\n  words[words.length] = (bitLength / maxWord) | 0;\n  words[words.length] = bitLength;\n  const h = hash.slice(0, 8);\n  for (let j = 0; j < words.length;) {\n    const w = words.slice(j, j += 16);\n    const oldHash = h.slice(0);\n    for (let i = 0; i < 64; i++) {\n      const w15 = w[i - 15], w2 = w[i - 2];\n      const a = h[0], e = h[4];\n      const temp1 = h[7]\n        + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))\n        + ((e & h[5]) ^ ((~e) & h[6]))\n        + k[i]\n        + (w[i] = (i < 16) ? w[i] : (\n          w[i - 16]\n          + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))\n          + w[i - 7]\n          + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))\n        ) | 0);\n      const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))\n        + ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));\n      h.unshift((temp1 + temp2) | 0);\n      h[4] = (h[4] + temp1) | 0;\n      h.pop();\n    }\n    for (let i = 0; i < 8; i++) h[i] = (h[i] + oldHash[i]) | 0;\n  }\n  for (let i = 0; i < 8; i++) {\n    for (let j = 3; j + 1; j--) {\n      const b = (h[i] >> (j * 8)) & 255;\n      result += ((b < 16) ? '0' : '') + b.toString(16);\n    }\n  }\n  return result;\n}\nfunction hashToUuid(hex) {\n  return [\n    hex.slice(0, 8),\n    hex.slice(8, 12),\n    '5' + hex.slice(13, 16),\n    '8' + hex.slice(17, 20),\n    hex.slice(20, 32),\n  ].join('-');\n}\n\nconst d = $('8. Parse AI Metadata & Chunk Text').first().json;\nconst embRes = $('9. Batch Embeddings 768d (Gemini)').first().json;\nconst embeddings = embRes.embeddings || [];\nif (embeddings.length !== d.chunks.length) {\n  throw new Error(`Embedding count mismatch: got ${embeddings.length}, expected ${d.chunks.length}`);\n}\n\nconst indexedAt = new Date().toISOString();\nconst points = d.chunks.map((chunkText, idx) => ({\n  id: hashToUuid(sha256(`${d.doc_id}::v${d.version}::chunk${idx}`)),\n  vector: embeddings[idx].values,\n  payload: {\n    doc_id: d.doc_id,\n    title: d.title,\n    category: d.category,\n    department: d.department,\n    doc_type: d.doc_type,\n    tags: d.tags,\n    summary: d.summary,\n    version: d.version,\n    chunk_index: idx,\n    chunks_total: d.chunks_count,\n    source_type: d.source_type,\n    source_uri: d.source_uri,\n    status: 'active',\n    text: chunkText,\n    indexed_at: indexedAt,\n  },\n}));\n\nconst durationMs = Date.now() - d.started_at;\nreturn [{ json: {\n  qdrant_url: d.qdrant_url,\n  qdrant_collection: d.qdrant_collection,\n  is_update: d.is_update,\n  existing_row_id: d.existing_row_id,\n  doc_id: d.doc_id,\n  run_id: d.run_id,\n  action: d.action,\n  title: d.title,\n  source_type: d.source_type,\n  source_uri: d.source_uri,\n  category: d.category,\n  department: d.department,\n  doc_type: d.doc_type,\n  tags_csv: d.tags_csv,\n  summary: d.summary,\n  key_entities_str: d.key_entities_str,\n  content_hash: d.content_hash,\n  version: d.version,\n  chunks_count: d.chunks_count,\n  indexed_at: indexedAt,\n  duration_ms: durationMs,\n  ing_details: `Категория: ${d.category} | Тип: ${d.doc_type} | Версия: v${d.version} | Теги: ${d.tags_csv}`,\n  qdrant_upsert_body: { points },\n  response_body: {\n    status: 'ok',\n    action: d.action,\n    doc_id: d.doc_id,\n    title: d.title,\n    version: d.version,\n    category: d.category,\n    department: d.department,\n    doc_type: d.doc_type,\n    tags: d.tags,\n    summary: d.summary,\n    chunks_indexed: d.chunks_count,\n    duration_ms: durationMs,\n  },\n} }];\n"
+      }
+    },
+    {
+      "id": "918d2dee-0f74-5bb7-9e83-7f30cb21e139",
+      "name": "12. Upsert Vectors (Qdrant)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4120,
+        100
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.qdrant_url }}/collections/{{ $json.qdrant_collection }}/points?wait=true",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.qdrant_upsert_body) }}"
+      }
+    },
+    {
+      "id": "f6a93608-86dd-5734-a586-d57b61a40dcd",
+      "name": "13. Update Or Create Doc?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4360,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "afa63479-f2d4-5ab7-86db-488d9bdf7542",
+              "leftValue": "={{ $('11. Build Qdrant Points & Record').first().json.is_update }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "945cfa4a-4225-5696-a046-75a118050a9b",
+      "name": "14a. NocoDB: Update Document",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        4600,
+        0
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "update",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "m97apbsf2fqmrbv",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "Id",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.existing_row_id }}"
+            },
+            {
+              "fieldName": "doc_id",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.doc_id }}"
+            },
+            {
+              "fieldName": "title",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.title }}"
+            },
+            {
+              "fieldName": "source_type",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.source_type }}"
+            },
+            {
+              "fieldName": "source_uri",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.source_uri }}"
+            },
+            {
+              "fieldName": "category",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.category }}"
+            },
+            {
+              "fieldName": "department",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.department }}"
+            },
+            {
+              "fieldName": "doc_type",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.doc_type }}"
+            },
+            {
+              "fieldName": "tags",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.tags_csv }}"
+            },
+            {
+              "fieldName": "summary",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.summary }}"
+            },
+            {
+              "fieldName": "key_entities",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.key_entities_str }}"
+            },
+            {
+              "fieldName": "content_hash",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.content_hash }}"
+            },
+            {
+              "fieldName": "version",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.version }}"
+            },
+            {
+              "fieldName": "chunks_count",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.chunks_count }}"
+            },
+            {
+              "fieldName": "status",
+              "fieldValue": "active"
+            },
+            {
+              "fieldName": "indexed_at",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.indexed_at }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9a8edce7-c231-535e-a1ed-a3f19dcc1cd3",
+      "name": "14b. NocoDB: Create Document",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        4600,
+        200
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "create",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "m97apbsf2fqmrbv",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "doc_id",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.doc_id }}"
+            },
+            {
+              "fieldName": "title",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.title }}"
+            },
+            {
+              "fieldName": "source_type",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.source_type }}"
+            },
+            {
+              "fieldName": "source_uri",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.source_uri }}"
+            },
+            {
+              "fieldName": "category",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.category }}"
+            },
+            {
+              "fieldName": "department",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.department }}"
+            },
+            {
+              "fieldName": "doc_type",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.doc_type }}"
+            },
+            {
+              "fieldName": "tags",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.tags_csv }}"
+            },
+            {
+              "fieldName": "summary",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.summary }}"
+            },
+            {
+              "fieldName": "key_entities",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.key_entities_str }}"
+            },
+            {
+              "fieldName": "content_hash",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.content_hash }}"
+            },
+            {
+              "fieldName": "version",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.version }}"
+            },
+            {
+              "fieldName": "chunks_count",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.chunks_count }}"
+            },
+            {
+              "fieldName": "status",
+              "fieldValue": "active"
+            },
+            {
+              "fieldName": "indexed_at",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.indexed_at }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "82f9482e-4dc3-5853-9c94-cf682c150f0e",
+      "name": "15. NocoDB: Log Ingestion",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        4860,
+        100
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "create",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mepvorvsjb9nxzu",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "run_id",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.run_id }}"
+            },
+            {
+              "fieldName": "doc_id",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.doc_id }}"
+            },
+            {
+              "fieldName": "title",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.title }}"
+            },
+            {
+              "fieldName": "action",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.action }}"
+            },
+            {
+              "fieldName": "source_type",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.source_type }}"
+            },
+            {
+              "fieldName": "chunks_indexed",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.chunks_count }}"
+            },
+            {
+              "fieldName": "duration_ms",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.duration_ms }}"
+            },
+            {
+              "fieldName": "details",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.ing_details }}"
+            },
+            {
+              "fieldName": "created_at_iso",
+              "fieldValue": "={{ $('11. Build Qdrant Points & Record').first().json.indexed_at }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "8721c411-7acb-5fad-84e0-192d8940ad46",
+      "name": "16. Respond Ingest OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5100,
+        100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($('11. Build Qdrant Points & Record').first().json.response_body) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: Ingest Document": {
+      "main": [
+        [
+          {
+            "node": "1. File/SSRF Guard & Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. File/SSRF Guard & Route": {
+      "main": [
+        [
+          {
+            "node": "1b. Blocked By File/SSRF Guard?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1b. Blocked By File/SSRF Guard?": {
+      "main": [
+        [
+          {
+            "node": "1c. NocoDB: Log File/SSRF Block",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "2. Route By Format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1c. NocoDB: Log File/SSRF Block": {
+      "main": [
+        [
+          {
+            "node": "1d. Respond 400 Security Blocked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Route By Format": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decompress DOCX Archive",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract Text File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Web Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Raw Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF Text": {
+      "main": [
+        [
+          {
+            "node": "Normalize PDF Or Prepare OCR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize PDF Or Prepare OCR": {
+      "main": [
+        [
+          {
+            "node": "PDF Needs OCR?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PDF Needs OCR?": {
+      "main": [
+        [
+          {
+            "node": "OCR Scanned PDF (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "3. Hash & Content Security Scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR Scanned PDF (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Parse OCR Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse OCR Result": {
+      "main": [
+        [
+          {
+            "node": "3. Hash & Content Security Scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decompress DOCX Archive": {
+      "main": [
+        [
+          {
+            "node": "Extract DOCX XML Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract DOCX XML Text": {
+      "main": [
+        [
+          {
+            "node": "3. Hash & Content Security Scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Text File": {
+      "main": [
+        [
+          {
+            "node": "Normalize Text File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Text File": {
+      "main": [
+        [
+          {
+            "node": "3. Hash & Content Security Scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Web Page": {
+      "main": [
+        [
+          {
+            "node": "Clean HTML To Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean HTML To Text": {
+      "main": [
+        [
+          {
+            "node": "3. Hash & Content Security Scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Raw Text": {
+      "main": [
+        [
+          {
+            "node": "3. Hash & Content Security Scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Hash & Content Security Scan": {
+      "main": [
+        [
+          {
+            "node": "3b. Indirect Injection Detected?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3b. Indirect Injection Detected?": {
+      "main": [
+        [
+          {
+            "node": "3c. NocoDB: Log Indirect Injection",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "3f. NocoDB: Load KB_Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3c. NocoDB: Log Indirect Injection": {
+      "main": [
+        [
+          {
+            "node": "3d. NocoDB: Audit Blocked Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3d. NocoDB: Audit Blocked Doc": {
+      "main": [
+        [
+          {
+            "node": "3e. Respond 400 Indirect Injection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3f. NocoDB: Load KB_Config": {
+      "main": [
+        [
+          {
+            "node": "4. NocoDB: Lookup Existing Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. NocoDB: Lookup Existing Doc": {
+      "main": [
+        [
+          {
+            "node": "5. Evaluate Deduplication & Build AI Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Evaluate Deduplication & Build AI Prompt": {
+      "main": [
+        [
+          {
+            "node": "6. Is Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Is Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "NocoDB: Log Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "7. AI Agent: Classify & Extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NocoDB: Log Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Respond Duplicate Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini 3.5 Flash-Lite (Classify)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "7. AI Agent: Classify & Extract",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini 3.1 Flash-Lite (Classify Fallback)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "7. AI Agent: Classify & Extract",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "7. AI Agent: Classify & Extract": {
+      "main": [
+        [
+          {
+            "node": "8. Parse AI Metadata & Chunk Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. Parse AI Metadata & Chunk Text": {
+      "main": [
+        [
+          {
+            "node": "9. Batch Embeddings 768d (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "9. Batch Embeddings 768d (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "10. Delete Old Vectors (Qdrant)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10. Delete Old Vectors (Qdrant)": {
+      "main": [
+        [
+          {
+            "node": "11. Build Qdrant Points & Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11. Build Qdrant Points & Record": {
+      "main": [
+        [
+          {
+            "node": "12. Upsert Vectors (Qdrant)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "12. Upsert Vectors (Qdrant)": {
+      "main": [
+        [
+          {
+            "node": "13. Update Or Create Doc?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "13. Update Or Create Doc?": {
+      "main": [
+        [
+          {
+            "node": "14a. NocoDB: Update Document",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "14b. NocoDB: Create Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "14a. NocoDB: Update Document": {
+      "main": [
+        [
+          {
+            "node": "15. NocoDB: Log Ingestion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "14b. NocoDB: Create Document": {
+      "main": [
+        [
+          {
+            "node": "15. NocoDB: Log Ingestion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "15. NocoDB: Log Ingestion": {
+      "main": [
+        [
+          {
+            "node": "16. Respond Ingest OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wf1VEEynQgMGbIqi"
+  }
+}

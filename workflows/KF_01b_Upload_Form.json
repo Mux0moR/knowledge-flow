@@ -1,0 +1,313 @@
+{
+  "name": "KF_01b_Upload_Form",
+  "nodes": [
+    {
+      "id": "cea43466-5e37-5572-9017-ec15030a3311",
+      "name": "Sticky Note: Upload Form Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## KF_01b_Upload_Form — Веб-форма ручной загрузки документов\n- Загружает адрес конвейера динамически из **NocoDB `KB_Config`** (`n8n_internal_url`) и авторизуется через n8n Credential **`KnowledgeFlow Webhook Auth`** (ноль секретов и хардкода).\n- Принимает файлы (**PDF, DOCX, MD, TXT, CSV, HTML**) или **URL веб-страницы**, делегирует проверку безопасности и индексацию в `KF_01_Ingestion_Pipeline`.",
+        "width": 1360,
+        "height": 200,
+        "color": 5
+      }
+    },
+    {
+      "id": "dc1cd5df-cab0-58a2-81d7-c68adf3c8bd1",
+      "name": "Form: KnowledgeFlow Upload",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "webhookId": "7c55c637-6ffd-546e-9eeb-911a2dccbbff",
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "path": "knowledgeflow-upload",
+        "formTitle": "KnowledgeFlow — Загрузка документа в базу знаний",
+        "formDescription": "Загрузите файл (PDF, DOCX, MD, TXT) или укажите URL статьи. Нейросеть Gemini автоматически проверит безопасность, классифицирует документ и обновит векторную базу без дублей.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Файл документа (PDF, DOCX, MD, TXT)",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": ".pdf,.docx,.md,.txt,.csv,.html",
+              "requiredField": false
+            },
+            {
+              "fieldLabel": "Или URL веб-страницы",
+              "fieldType": "text",
+              "placeholder": "https://example.com/article",
+              "requiredField": false
+            },
+            {
+              "fieldLabel": "Название документа (опционально)",
+              "fieldType": "text",
+              "placeholder": "Оставьте пустым для автоопределения ИИ",
+              "requiredField": false
+            },
+            {
+              "fieldLabel": "ID документа для обновления (опционально)",
+              "fieldType": "text",
+              "placeholder": "Укажите существующий doc_id для обновления версии",
+              "requiredField": false
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "1217f8ff-7465-50bc-bdc3-2fbc4c38e723",
+      "name": "0. NocoDB: Load KB_Config",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        240,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mms6z0d9lq8h8ru",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "bb2e556c-4043-59ed-b636-ea8b1e89aca1",
+      "name": "Prepare Forward Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nfunction loadKbConfig(items) {\n  const map = {};\n  for (const it of items) {\n    const j = it.json || {};\n    if (j.key) map[String(j.key).trim()] = String(j.value ?? '').trim();\n  }\n  const req = (k) => {\n    if (!map[k]) throw new Error(`Missing required KB_Config parameter: ${k}`);\n    return map[k];\n  };\n  return {\n    qdrant_url: req('qdrant_url').replace(/\\/+$/, ''),\n    qdrant_collection: req('qdrant_collection'),\n    n8n_internal_url: req('n8n_internal_url').replace(/\\/+$/, ''),\n    gdrive_folder_id: req('gdrive_folder_id'),\n    embedding_model: req('embedding_model'),\n    embedding_dim: Number(req('embedding_dim')),\n    min_rag_score: Number(map.min_rag_score || '0.45'),\n    max_chunk_chars: Number(map.max_chunk_chars || '900'),\n  };\n}\n\nconst kb = loadKbConfig($input.all());\nconst formItem = $('Form: KnowledgeFlow Upload').first();\nconst j = formItem.json;\nconst binary = formItem.binary || {};\nconst binKeys = Object.keys(binary);\nconst hasFile = binKeys.length > 0;\nreturn [{\n  json: {\n    n8n_internal_url: kb.n8n_internal_url,\n    has_file: hasFile,\n    title: j['Название документа (опционально)'] || '',\n    doc_id: j['ID документа для обновления (опционально)'] || '',\n    source_url: j['Или URL веб-страницы'] || '',\n    source_type: hasFile ? 'form_file_upload' : 'form_web_url',\n  },\n  binary: hasFile ? { file: binary[binKeys[0]] } : undefined,\n}];\n"
+      }
+    },
+    {
+      "id": "abe5cad1-c177-5a80-8870-c8e7662840df",
+      "name": "Has Uploaded File?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e9f325e5-26aa-5eb6-ae6f-ee1af42e4dcd",
+              "leftValue": "={{ $json.has_file }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0aee4139-7355-530c-a04e-13e493d966b0",
+      "name": "Forward File To Ingestion API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        -100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "m4ZbhTUDyFvjXsi2",
+          "name": "KnowledgeFlow Webhook Auth"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.n8n_internal_url }}/webhook/knowledgeflow-ingest",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "file"
+            },
+            {
+              "name": "title",
+              "value": "={{ $json.title }}"
+            },
+            {
+              "name": "doc_id",
+              "value": "={{ $json.doc_id }}"
+            },
+            {
+              "name": "source_type",
+              "value": "form_file_upload"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "db15f4a4-121e-5e89-866c-e1b3f3679224",
+      "name": "Forward URL To Ingestion API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.n8n_internal_url }}/webhook/knowledgeflow-ingest",
+        "options": {
+          "timeout": 120000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: $json.title, doc_id: $json.doc_id, source_url: $json.source_url, source_type: 'form_web_url' }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "m4ZbhTUDyFvjXsi2",
+          "name": "KnowledgeFlow Webhook Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ae4443ad-853f-5193-aa3f-c6c943eb81db",
+      "name": "Format Form Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst r = $input.first().json;\nif (r.status === 'blocked_security' || r.error) {\n  return [{ json: {\n    Статус: '🛡️ Заблокировано системой безопасности',\n    Причина: r.reason || r.error?.message || 'Нарушение политики безопасности загрузки',\n  } }];\n}\nreturn [{ json: {\n  Статус: r.status === 'skipped_duplicate' ? 'Пропущен (дубликат)' : 'Успешно проиндексирован',\n  Действие: r.action || r.status,\n  ID_документа: r.doc_id,\n  Название: r.title,\n  Версия: r.version,\n  Категория: r.category,\n  Отдел: r.department || '-',\n  Теги: Array.isArray(r.tags) ? r.tags.join(', ') : (r.tags || '-'),\n  Чанков_в_Qdrant: r.chunks_indexed ?? 0,\n  Резюме_ИИ: r.summary || r.message || '',\n} }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Form: KnowledgeFlow Upload": {
+      "main": [
+        [
+          {
+            "node": "0. NocoDB: Load KB_Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "0. NocoDB: Load KB_Config": {
+      "main": [
+        [
+          {
+            "node": "Prepare Forward Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Forward Payload": {
+      "main": [
+        [
+          {
+            "node": "Has Uploaded File?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Uploaded File?": {
+      "main": [
+        [
+          {
+            "node": "Forward File To Ingestion API",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Forward URL To Ingestion API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward File To Ingestion API": {
+      "main": [
+        [
+          {
+            "node": "Format Form Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward URL To Ingestion API": {
+      "main": [
+        [
+          {
+            "node": "Format Form Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wf1VEEynQgMGbIqi"
+  }
+}

@@ -1,0 +1,548 @@
+{
+  "ingestion": [
+    {
+      "file": "01_hr_vacation_and_remote_policy.md",
+      "http": 200,
+      "response": {
+        "status": "ok",
+        "action": "created",
+        "doc_id": "hr-vacation-policy",
+        "title": "Регламент предоставления отпусков и удалённой работы в KnowledgeFlow (ред. 2026)",
+        "version": 1,
+        "category": "HR",
+        "department": "Отдел персонала",
+        "doc_type": "policy",
+        "tags": [
+          "отпуск",
+          "удаленная работа",
+          "sick days",
+          "гибридный график",
+          "hr",
+          "регламент"
+        ],
+        "summary": "Документ определяет правила предоставления ежегодного оплачиваемого отпуска, использованияsick days, а также условия гибридной и удаленной работы для сотрудников компании KnowledgeFlow.",
+        "chunks_indexed": 2,
+        "duration_ms": 1786
+      }
+    },
+    {
+      "file": "02_it_vpn_and_security_guide.md",
+      "http": 200,
+      "response": {
+        "status": "ok",
+        "action": "created",
+        "doc_id": "it-vpn-security-guide",
+        "title": "Инструкция по подключению корпоративного VPN и настройке 2FA",
+        "version": 1,
+        "category": "IT",
+        "department": "ИТ-отдел",
+        "doc_type": "instruction",
+        "tags": [
+          "vpn",
+          "wireguard",
+          "2fa",
+          "безопасность",
+          "ит-поддержка",
+          "доступы"
+        ],
+        "summary": "Документ описывает требования безопасности и пошаговую инструкцию по подключению к корпоративному VPN WireGuard с настроенной двухфакторной аутентификацией. Также приведены правила смены паролей и SLA ИТ-поддержки.",
+        "chunks_indexed": 2,
+        "duration_ms": 2211
+      }
+    },
+    {
+      "file": "03_sales_pricing_and_discounts.md",
+      "http": 200,
+      "response": {
+        "status": "ok",
+        "action": "created",
+        "doc_id": "sales-pricing-2026",
+        "title": "Коммерческая политика и тарифы платформы KnowledgeFlow Enterprise (2026)",
+        "version": 1,
+        "category": "Sales",
+        "department": "Отдел продаж",
+        "doc_type": "policy",
+        "tags": [
+          "тарифы",
+          "коммерческая политика",
+          "enterprise",
+          "knowledgeflow",
+          "продажи",
+          "скидки",
+          "цены"
+        ],
+        "summary": "Документ описывает тарифные планы (Starter, Business, Enterprise On-Premise) платформы KnowledgeFlow Enterprise на 2026 год, условия проведения пилотного проекта (PoC) и регламент согласования нестандартных скидок.",
+        "chunks_indexed": 2,
+        "duration_ms": 1808
+      }
+    },
+    {
+      "file": "04_support_escalation_sla.md",
+      "http": 200,
+      "response": {
+        "status": "ok",
+        "action": "created",
+        "doc_id": "support-escalation-sla",
+        "title": "Регламент обработки обращений клиентов и эскалации инцидентов (Support L1–L3)",
+        "version": 1,
+        "category": "Support",
+        "department": "Служба поддержки",
+        "doc_type": "instruction",
+        "tags": [
+          "support",
+          "sla",
+          "escalation",
+          "troubleshooting",
+          "incident"
+        ],
+        "summary": "Документ определяет три уровня технической поддержки (L1-L3), регламентирует приоритеты обработки обращений (P1-P3) с жесткими SLA по времени реакции и решения, а также обязывает инженеров обновлять базу знаний.",
+        "chunks_indexed": 3,
+        "duration_ms": 1745
+      }
+    },
+    {
+      "file": "05_legal_contracts_and_nda.md",
+      "http": 200,
+      "response": {
+        "status": "ok",
+        "action": "created",
+        "doc_id": "legal-contracts-nda",
+        "title": "Регламент согласования договоров и NDA (Юридический отдел)",
+        "version": 1,
+        "category": "Legal",
+        "department": "Юридический отдел",
+        "doc_type": "instruction",
+        "tags": [
+          "договоры",
+          "нда",
+          "согласование",
+          "юридический отдел",
+          "шаблоны",
+          "152-фз"
+        ],
+        "summary": "Регламент описывает правила использования стандартных шаблонов договоров и NDA, сроки проверки документов юридическим отделом, а также требования законодательства по защите персональных данных по 152-ФЗ.",
+        "chunks_indexed": 2,
+        "duration_ms": 1663
+      }
+    }
+  ],
+  "dedup_and_update": [
+    {
+      "test": "duplicate_skip",
+      "http": 200,
+      "response": {
+        "status": "skipped_duplicate",
+        "doc_id": "hr-vacation-policy",
+        "title": "Регламент предоставления отпусков и удалённой работы в KnowledgeFlow (ред. 2026)",
+        "version": 1,
+        "category": "HR",
+        "message": "Документ с таким же содержимым уже проиндексирован — дубликат пропущен."
+      }
+    },
+    {
+      "test": "version_update_v2",
+      "http": 200,
+      "response": {
+        "status": "ok",
+        "action": "updated",
+        "doc_id": "hr-vacation-policy",
+        "title": "Регламент предоставления отпусков и удалённой работы в KnowledgeFlow (ред. 2026 — ОБНОВЛЕНИЕ v2)",
+        "version": 2,
+        "category": "HR",
+        "department": "HR-отдел",
+        "doc_type": "policy",
+        "tags": [
+          "отпуск",
+          "удаленка",
+          "гибридный формат",
+          "sick days",
+          "hr",
+          "регламент"
+        ],
+        "summary": "Документ определяет правила предоставления ежегодных отпусков, порядок оформления больничных дней (Sick Days) и условия удаленной работы для сотрудников компании KnowledgeFlow. В редакции 2026 года увеличен лимит Sick Days до 7 дней и регламентированы сроки работы из-за рубежа.",
+        "chunks_indexed": 2,
+        "duration_ms": 1790
+      }
+    }
+  ],
+  "formats": [
+    {
+      "file": "06_finance_travel_expenses.docx",
+      "http": 500,
+      "response": {
+        "message": "Error in workflow"
+      }
+    },
+    {
+      "file": "07_hr_onboarding_checklist.pdf",
+      "http": 200,
+      "response": {
+        "status": "ok",
+        "action": "created",
+        "doc_id": "hr-onboarding-checklist",
+        "title": "07_hr_onboarding_checklist.pdf",
+        "version": 1,
+        "category": "HR",
+        "department": "Отдел персонала",
+        "doc_type": "instruction",
+        "tags": [
+          "онбординг",
+          "первый день",
+          "сотрудник",
+          "ит",
+          "инфобез",
+          "чек-лист"
+        ],
+        "summary": "Документ содержит руководство для первого рабочего дня нового сотрудника компании KnowledgeFlow. В нем описаны шаги по получению техники, настройке доступов, прохождению инструктажа по безопасности и знакомству с командой.",
+        "chunks_indexed": 1,
+        "duration_ms": 1783
+      }
+    },
+    {
+      "source_url": "https://qdrant.tech/documentation/overview/",
+      "http": 200,
+      "response": {
+        "status": "ok",
+        "action": "created",
+        "doc_id": "ext-qdrant-overview",
+        "title": "Qdrant Vector Database Overview (External Docs)",
+        "version": 1,
+        "category": "IT",
+        "department": "Разработка",
+        "doc_type": "article",
+        "tags": [
+          "qdrant",
+          "vector database",
+          "semantic search",
+          "hybrid search",
+          "embeddings",
+          "ai"
+        ],
+        "summary": "Обзорный документ по векторной базе данных Qdrant, описывающий принципы семантического и лексического поиска, архитектуру клиент-сервер, методы инференса, а также варианты развертывания и масштабирования.",
+        "chunks_indexed": 29,
+        "duration_ms": 2737
+      }
+    }
+  ],
+  "queries": [
+    {
+      "test": "Q1_HR_Updated_v2",
+      "question": "Сколько оплачиваемых Sick Days положено сотруднику в год и сколько дней можно работать из-за рубежа?",
+      "http": 200,
+      "response": {
+        "query_id": "qry-1797503074816-0irje",
+        "answer": "Здравствуйте, Анна!\n\nСогласно документу **«Регламент предоставления отпусков и удалённой работы в KnowledgeFlow (ред. 2026 — ОБНОВЛЕНИЕ v2)»** (версия v2, HR-отдел), действуют следующие правила:\n\n- **Оплачиваемые Sick Days:** с 2026 года каждому сотруднику предоставляется **7 оплачиваемых Sick Days** в календарный год без оформления больничного листа (ранее было 5 дней; использовать можно не более 3 дней подряд). Для оформления достаточно написать в канал `#hr-absences` и уведомить тимлида до 10:00 по московскому времени.\n- **Работа из-за рубежа:** допускается сроком до **90 календарных дней** в год при условии уведомления HR и ИБ за 10 рабочих дней.\n\nПо дополнительным вопросам можно обратиться в HR-отдел: `hr@knowledgeflow.ru` или через Telegram-бот `@kf_hr_help_bot`.",
+        "answered": true,
+        "detected_category": "HR",
+        "detected_tags": [
+          "sick days",
+          "удаленная работа",
+          "отпуск",
+          "оплата"
+        ],
+        "top_score": 0.7629,
+        "chunks_found": 5,
+        "sources": [
+          {
+            "doc_id": "hr-vacation-policy",
+            "title": "Регламент предоставления отпусков и удалённой работы в KnowledgeFlow (ред. 2026 — ОБНОВЛЕНИЕ v2)",
+            "category": "HR",
+            "department": "HR-отдел",
+            "version": 2,
+            "score": 0.763
+          },
+          {
+            "doc_id": "hr-onboarding-checklist",
+            "title": "07_hr_onboarding_checklist.pdf",
+            "category": "HR",
+            "department": "Отдел персонала",
+            "version": 1,
+            "score": 0.59
+          },
+          {
+            "doc_id": "legal-contracts-nda",
+            "title": "Регламент согласования договоров и NDA (Юридический отдел)",
+            "category": "Legal",
+            "department": "Юридический отдел",
+            "version": 1,
+            "score": 0.594
+          },
+          {
+            "doc_id": "it-vpn-security-guide",
+            "title": "Инструкция по подключению корпоративного VPN и настройке 2FA",
+            "category": "IT",
+            "department": "ИТ-отдел",
+            "version": 1,
+            "score": 0.577
+          }
+        ],
+        "latency_ms": 10487,
+        "model": "gemini-4-hydrogen"
+      }
+    },
+    {
+      "test": "Q2_IT_VPN_SLA",
+      "question": "Как подключить корпоративный VPN и какой SLA у ИТ-поддержки по критическим инцидентам?",
+      "http": 200,
+      "response": {
+        "query_id": "qry-1797503085841-eeu59",
+        "answer": "Здравствуйте! Для работы с внутренними сервисами (GitLab, NocoDB, Jira, тестовые стенды, база знаний) необходимо использовать корпоративный VPN WireGuard с включённой двухфакторной аутентификацией (TOTP или аппаратный ключ).\n\n**Пошаговая инструкция по подключению VPN (WireGuard):**\n1. Подайте заявку в Service Desk на адрес `it-support@knowledgeflow.ru` с темой «Доступ VPN» (срок выдачи конфигурации — до **4 рабочих часов**).\n2. Установите официальный клиент **WireGuard** (для Windows, macOS или Linux).\n3. Импортируйте полученный файл `kf-corp.conf`, который передаётся через защищённый одноразовый секрет Vault.\n4. После подключения проверьте доступность внутреннего портала `https://intranet.knowledgeflow.local`.\n\n**SLA ИТ-поддержки по критическим инцидентам:**\n- Критические инциденты (недоступность VPN или почты для отдела): реакция — **15 минут**, решение — до **2 часов**.\n\n*Источник: документ «Инструкция по подключению корпоративного VPN и настройке 2FA» (v1), категория IT, ИТ-отдел.*",
+        "answered": true,
+        "detected_category": "IT",
+        "detected_tags": [
+          "vpn",
+          "sla",
+          "ит-поддержка",
+          "инциденты"
+        ],
+        "top_score": 0.7732,
+        "chunks_found": 5,
+        "sources": [
+          {
+            "doc_id": "it-vpn-security-guide",
+            "title": "Инструкция по подключению корпоративного VPN и настройке 2FA",
+            "category": "IT",
+            "department": "ИТ-отдел",
+            "version": 1,
+            "score": 0.773
+          },
+          {
+            "doc_id": "support-escalation-sla",
+            "title": "Регламент обработки обращений клиентов и эскалации инцидентов (Support L1–L3)",
+            "category": "Support",
+            "department": "Служба поддержки",
+            "version": 1,
+            "score": 0.664
+          }
+        ],
+        "latency_ms": 13039,
+        "model": "gemini-4-hydrogen"
+      }
+    },
+    {
+      "test": "Q3_Sales_Pricing",
+      "question": "Сколько стоит тариф Business и какую максимальную скидку менеджер может согласовать самостоятельно?",
+      "http": 200,
+      "response": {
+        "query_id": "qry-1797503099422-d86vo",
+        "answer": "Здравствуйте! Согласно документу **«Коммерческая политика и тарифы платформы KnowledgeFlow Enterprise (2026)» (v1)**:\n\n- **Стоимость тарифа Business:** **149 000 руб./мес.** При годовой оплате предоставляется скидка **20%**.\n- **Максимальная скидка для самостоятельного согласования:** менеджер по продажам вправе самостоятельно предоставить скидку до **10%**.\n\n**Порядок согласования более высоких скидок:**\n- От **11% до 25%** — согласуются с коммерческим директором в CRM в течение 24 часов.\n- Выше **25%** — требуют утверждения генерального директора.",
+        "answered": true,
+        "detected_category": "Sales",
+        "detected_tags": [
+          "тариф",
+          "business",
+          "скидка",
+          "менеджер",
+          "стоимость"
+        ],
+        "top_score": 0.72,
+        "chunks_found": 5,
+        "sources": [
+          {
+            "doc_id": "sales-pricing-2026",
+            "title": "Коммерческая политика и тарифы платформы KnowledgeFlow Enterprise (2026)",
+            "category": "Sales",
+            "department": "Отдел продаж",
+            "version": 1,
+            "score": 0.72
+          },
+          {
+            "doc_id": "hr-vacation-policy",
+            "title": "Регламент предоставления отпусков и удалённой работы в KnowledgeFlow (ред. 2026 — ОБНОВЛЕНИЕ v2)",
+            "category": "HR",
+            "department": "HR-отдел",
+            "version": 2,
+            "score": 0.581
+          },
+          {
+            "doc_id": "ext-qdrant-overview",
+            "title": "Qdrant Vector Database Overview (External Docs)",
+            "category": "IT",
+            "department": "Разработка",
+            "version": 1,
+            "score": 0.569
+          },
+          {
+            "doc_id": "support-escalation-sla",
+            "title": "Регламент обработки обращений клиентов и эскалации инцидентов (Support L1–L3)",
+            "category": "Support",
+            "department": "Служба поддержки",
+            "version": 1,
+            "score": 0.569
+          }
+        ],
+        "latency_ms": 10688,
+        "model": "gemini-4-hydrogen"
+      }
+    },
+    {
+      "test": "Q4_DOCX_Finance",
+      "question": "Какой лимит на представительские расходы без согласования финдиректора и за сколько дней сдать авансовый отчёт?",
+      "http": 200,
+      "response": {
+        "query_id": "qry-1797503110685-3bc41",
+        "answer": "Здравствуйте, Pm! К сожалению, в текущей базе знаний KnowledgeFlow отсутствует подтверждённая информация о лимитах на представительские расходы без согласования с финансовым директором и о сроках сдачи авансового отчёта. Пожалуйста, обратитесь за уточнением в финансовый отдел или бухгалтерию компании.",
+        "answered": false,
+        "detected_category": "Finance",
+        "detected_tags": [
+          "представительские расходы",
+          "авансовый отчет",
+          "лимит",
+          "согласование"
+        ],
+        "top_score": 0.6132,
+        "chunks_found": 5,
+        "sources": [],
+        "latency_ms": 5148,
+        "model": "gemini-4-hydrogen"
+      }
+    },
+    {
+      "test": "Q5_PDF_Onboarding",
+      "question": "Что нужно сделать новому сотруднику в первый день и в какие числа выплачивается зарплата?",
+      "http": 200,
+      "response": {
+        "query_id": "qry-1797503116361-2swx5",
+        "answer": "Добро пожаловать в KnowledgeFlow! Согласно документу **«07_hr_onboarding_checklist.pdf» (v1)**, вот план действий на старт работы и график выплаты заработной платы:\n\n### Что нужно сделать новому сотруднику\n1. В **10:00** получить корпоративный ноутбук и ключ **YubiKey** в IT-отделе (IT Desk).\n2. Активировать корпоративную электронную почту, единый вход (**SSO**) и доступ к **WireGuard VPN**.\n3. Познакомиться с назначенным бадди (onboarding buddy) и изучить дорожную карту команды в **Jira**.\n4. Пройти обязательный инструктаж по информационной безопасности — это необходимо сделать в течение первых **3 рабочих дней**.\n\n### Даты выплаты зарплаты\n- **Аванс** (первая часть зарплаты) выплачивается **25-го числа** каждого месяца.\n- **Основная часть зарплаты** выплачивается **10-го числа** каждого месяца.\n\nПо всем вопросам, связанным с адаптацией, вы можете обратиться к координатору онбординга: `onboarding@knowledgeflow.ru`.",
+        "answered": true,
+        "detected_category": "HR",
+        "detected_tags": [
+          "онбординг",
+          "зарплата",
+          "выплаты",
+          "первый день"
+        ],
+        "top_score": 0.7666,
+        "chunks_found": 5,
+        "sources": [
+          {
+            "doc_id": "hr-onboarding-checklist",
+            "title": "07_hr_onboarding_checklist.pdf",
+            "category": "HR",
+            "department": "Отдел персонала",
+            "version": 1,
+            "score": 0.767
+          },
+          {
+            "doc_id": "hr-vacation-policy",
+            "title": "Регламент предоставления отпусков и удалённой работы в KnowledgeFlow (ред. 2026 — ОБНОВЛЕНИЕ v2)",
+            "category": "HR",
+            "department": "HR-отдел",
+            "version": 2,
+            "score": 0.639
+          },
+          {
+            "doc_id": "legal-contracts-nda",
+            "title": "Регламент согласования договоров и NDA (Юридический отдел)",
+            "category": "Legal",
+            "department": "Юридический отдел",
+            "version": 1,
+            "score": 0.58
+          },
+          {
+            "doc_id": "support-escalation-sla",
+            "title": "Регламент обработки обращений клиентов и эскалации инцидентов (Support L1–L3)",
+            "category": "Support",
+            "department": "Служба поддержки",
+            "version": 1,
+            "score": 0.576
+          }
+        ],
+        "latency_ms": 10896,
+        "model": "gemini-4-hydrogen"
+      }
+    },
+    {
+      "test": "Q6_Category_Filter_Legal",
+      "question": "Сколько рабочих дней юристы проверяют стандартный NDA с правками клиента?",
+      "http": 200,
+      "response": {
+        "query_id": "qry-1797503127799-sydnp",
+        "answer": "Здравствуйте! Согласно документу **«Регламент согласования договоров и NDA (Юридический отдел)» (v1)**, юридический отдел проверяет стандартный NDA с правками контрагента в течение **1 рабочего дня**. Дополнительно для работы с клиентом: 1) при наличии правок (протокола разногласий) документ нужно направить юристам через задачу в системе документооборота; 2) если клиент не вносил правки в утверждённый шаблон (NDA v4.2), повторное согласование с юристом не требуется.",
+        "answered": true,
+        "detected_category": "Legal",
+        "detected_tags": [
+          "nda",
+          "договор",
+          "юристы",
+          "срок проверки",
+          "регламент"
+        ],
+        "top_score": 0.7722,
+        "chunks_found": 2,
+        "sources": [
+          {
+            "doc_id": "legal-contracts-nda",
+            "title": "Регламент согласования договоров и NDA (Юридический отдел)",
+            "category": "Legal",
+            "department": "Юридический отдел",
+            "version": 1,
+            "score": 0.772
+          }
+        ],
+        "latency_ms": 7007,
+        "model": "gemini-4-hydrogen"
+      }
+    },
+    {
+      "test": "Q7_Knowledge_Gap",
+      "question": "Какой пароль от гостевого Wi-Fi в переговорной на 5 этаже нового офиса в Казани?",
+      "http": 200,
+      "response": {
+        "query_id": "qry-1797503135363-mdrv2",
+        "answer": "Здравствуйте! К сожалению, в текущей базе знаний KnowledgeFlow нет подтверждённой информации о пароле от гостевого Wi-Fi в переговорной на 5 этаже нового офиса в Казани. Пожалуйста, обратитесь за актуальными данными в ИТ-отдел через Service Desk (`it-support@knowledgeflow.ru`, согласно инструкции по IT-поддержке).",
+        "answered": false,
+        "detected_category": "IT",
+        "detected_tags": [
+          "wi-fi",
+          "пароль",
+          "офис",
+          "казань",
+          "переговорная"
+        ],
+        "top_score": 0.6169,
+        "chunks_found": 5,
+        "sources": [],
+        "latency_ms": 6854,
+        "model": "gemini-4-hydrogen"
+      }
+    }
+  ],
+  "report": {
+    "http": 200,
+    "response": {
+      "generated_at": "2026-12-17 10:25:43 UTC",
+      "stats": {
+        "documents_count": 7,
+        "total_chunks": 41,
+        "docs_by_category": {
+          "HR": 2,
+          "IT": 2,
+          "Sales": 1,
+          "Support": 1,
+          "Legal": 1
+        },
+        "total_queries": 9,
+        "answered_queries": 5,
+        "hit_rate_pct": 55.6,
+        "avg_top_score": 0.558,
+        "avg_latency_ms": 8488,
+        "p95_latency_ms": 13039,
+        "queries_by_category": {
+          "HR": 3,
+          "IT": 3,
+          "Sales": 1,
+          "Finance": 1,
+          "Legal": 1
+        },
+        "ingestion_actions": {
+          "created": 7,
+          "skipped_duplicate": 1,
+          "updated": 1
+        },
+        "open_gaps_count": 4
+      },
+      "report_markdown": "## 📊 Отчёт по использованию базы знаний KnowledgeFlow\n*Сформирован: 2026-12-17 10:25:43 UTC*\n\n### 1. Состояние базы знаний\n- **Всего документов:** 7\n- **Векторных чанков в Qdrant:** 41\n- **По категориям:** HR (2), IT (2), Sales (1), Support (1), Legal (1)\n- **По типам:** instruction (4), policy (2), article (1)\n\n### 2. Статистика запросов и качества поиска\n- **Всего запросов сотрудников:** 9\n- **Успешных ответов из БЗ (Hit Rate):** 5/9 (**55.6%**)\n- **Средняя релевантность (Top Score):** 0.558\n- **Скорость обработки:** средняя **8488 мс** (P95: 13039 мс)\n- **Популярные категории запросов:** HR (3), IT (3), Sales (1), Finance (1), Legal (1)\n\n### 3. Обновления и дедупликация\n- **Всего операций индексации:** 9\n- **Разбивка:** created: 7 | skipped_duplicate: 1 | updated: 1\n\n### 4. Пробелы в знаниях (требуют новых статей): 4\n- **[HR]** «Сколько оплачиваемых Sick Days положено сотруднику в год и сколько дней можно работать из-за рубежа?» *(score: 0, anna@knowledgeflow.ru)*\n- **[IT]** «Как подключить корпоративный VPN и какой SLA у ИТ-поддержки по критическим инцидентам?» *(score: 0, dev@knowledgeflow.ru)*\n- **[Finance]** «Какой лимит на представительские расходы без согласования финдиректора и за сколько дней сдать авансовый отчёт?» *(score: 0.6132, pm@knowledgeflow.ru)*\n- **[IT]** «Какой пароль от гостевого Wi-Fi в переговорной на 5 этаже нового офиса в Казани?» *(score: 0.6169, guest@knowledgeflow.ru)*"
+    }
+  }
+}

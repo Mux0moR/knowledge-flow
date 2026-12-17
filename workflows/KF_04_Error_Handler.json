@@ -1,0 +1,146 @@
+{
+  "name": "KF_04_Error_Handler",
+  "nodes": [
+    {
+      "id": "5a497345-690d-5269-b103-4ddd5aaa1428",
+      "name": "Sticky Note: Error Handler Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## KF_04_Error_Handler — Централизованная обработка ошибок\n- Подключён как `errorWorkflow` ко всем 6 рабочим воркфлоу (`KF_00`..`KF_05`).\n- Автоматически перехватывает сбой любой ноды через нативный **`Error Trigger`**, классифицирует уровень критичности (`critical` / `warning` / `error`) и записывает карточку инцидента через нативную ноду **`NocoDB: Log Error`** в таблицу `KB_Error_Logs`.",
+        "width": 800,
+        "height": 190,
+        "color": 3
+      }
+    },
+    {
+      "id": "11ac17fd-ea31-59d8-b29f-7f7ebe293544",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "42365afd-8e22-53f0-a58f-4d0ef2ea8600",
+      "name": "1. Parse & Classify Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst d = $input.first().json || {};\nconst wf = d.workflow || {};\nconst ex = d.execution || {};\nconst err = ex.error || {};\n\nconst wfName = String(wf.name || 'unknown_workflow');\nconst failedNode = String(ex.lastNodeExecuted || err.node?.name || 'unknown_node');\nconst errMsg = String(err.message || 'Unhandled workflow error');\nconst errDesc = String(err.description || err.stack || '').slice(0, 1500);\n\nlet severity = 'error';\nif (/unauthorized|401|403|500|503|qdrant|nocodb/i.test(errMsg + ' ' + errDesc) || wfName.includes('RAG_Chat') || wfName.includes('Ingestion')) {\n  severity = 'critical';\n} else if (/timeout|429|rate limit/i.test(errMsg)) {\n  severity = 'warning';\n}\n\nreturn [{ json: {\n  error_id: 'err-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),\n  workflow_id: String(wf.id || ''),\n  workflow_name: wfName,\n  execution_id: String(ex.id || ''),\n  execution_url: String(ex.url || ''),\n  failed_node: failedNode,\n  error_message: errMsg.slice(0, 1000),\n  error_description: errDesc,\n  severity,\n  status: 'open',\n  created_at_iso: new Date().toISOString(),\n} }];\n"
+      }
+    },
+    {
+      "id": "26897aaf-e76c-52a7-8437-b9f693401b3e",
+      "name": "2. NocoDB: Log Error",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        520,
+        0
+      ],
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "create",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mzf00ste7qgdas3",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "error_id",
+              "fieldValue": "={{ $json.error_id }}"
+            },
+            {
+              "fieldName": "workflow_id",
+              "fieldValue": "={{ $json.workflow_id }}"
+            },
+            {
+              "fieldName": "workflow_name",
+              "fieldValue": "={{ $json.workflow_name }}"
+            },
+            {
+              "fieldName": "execution_id",
+              "fieldValue": "={{ $json.execution_id }}"
+            },
+            {
+              "fieldName": "execution_url",
+              "fieldValue": "={{ $json.execution_url }}"
+            },
+            {
+              "fieldName": "failed_node",
+              "fieldValue": "={{ $json.failed_node }}"
+            },
+            {
+              "fieldName": "error_message",
+              "fieldValue": "={{ $json.error_message }}"
+            },
+            {
+              "fieldName": "error_description",
+              "fieldValue": "={{ $json.error_description }}"
+            },
+            {
+              "fieldName": "severity",
+              "fieldValue": "={{ $json.severity }}"
+            },
+            {
+              "fieldName": "status",
+              "fieldValue": "={{ $json.status }}"
+            },
+            {
+              "fieldName": "created_at_iso",
+              "fieldValue": "={{ $json.created_at_iso }}"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "1. Parse & Classify Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Parse & Classify Error": {
+      "main": [
+        [
+          {
+            "node": "2. NocoDB: Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

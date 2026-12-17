@@ -1,0 +1,294 @@
+{
+  "name": "KF_03_Analytics_Report",
+  "nodes": [
+    {
+      "id": "ea6a034b-a81a-5c7d-b440-e6e136a51074",
+      "name": "Sticky Note: Analytics Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## KF_03_Analytics_Report — Аналитика и отчётность по использованию БЗ\n- **Авторизация:** нативный Webhook Header Auth (`KnowledgeFlow Webhook Auth` Credential — ноль секретов в коде).\n- Использует 5 нативных нод **NocoDB (`Get Many`)** с `executeOnce: true` для чтения всех таблиц проекта `p73xs8iybxpe1ch`.\n- Агрегирует объём БЗ, Hit Rate %, средний `top_score`, latency (avg / P95), динамику обновлений/дедупликации, открытые пробелы (`KB_Knowledge_Gaps`) и события безопасности/ошибок (`KB_Error_Logs`).",
+        "width": 1580,
+        "height": 200,
+        "color": 5
+      }
+    },
+    {
+      "id": "bea68748-df8c-576a-adfb-68a170f82b6a",
+      "name": "Webhook: Analytics Report",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "81e7ac7e-8c06-5656-8a34-f7bdbc0f7f85",
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "m4ZbhTUDyFvjXsi2",
+          "name": "KnowledgeFlow Webhook Auth"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "knowledgeflow-report",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "577b953a-12e5-532a-948b-a8ec112b042a",
+      "name": "NocoDB: Fetch KB_Documents",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        260,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "m97apbsf2fqmrbv",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "0837b744-6fd7-5607-99c1-fcf3cb23c1c8",
+      "name": "NocoDB: Fetch KB_Query_Logs",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        500,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mclbpvq5i6zou60",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "a20af2c3-4d21-5e0d-90d9-4bad6a96343e",
+      "name": "NocoDB: Fetch KB_Knowledge_Gaps",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        740,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mbskn3bjgljw113",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "2a59a915-4c2b-5ae7-adf1-aaadbeb578bf",
+      "name": "NocoDB: Fetch KB_Ingestion_Logs",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        980,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mepvorvsjb9nxzu",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "19261bae-4eaa-5302-ae23-9bfb3b8a2509",
+      "name": "NocoDB: Fetch KB_Error_Logs",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        1220,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mzf00ste7qgdas3",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "2b9472be-9b07-5375-aa09-478a86f03fe6",
+      "name": "Build Usage Analytics Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst validRows = (nodeName) => {\n  try {\n    return $(nodeName).all().map(x => x.json).filter(x => x && x.Id != null);\n  } catch (e) {\n    return [];\n  }\n};\n\nconst docs = validRows('NocoDB: Fetch KB_Documents');\nconst queries = validRows('NocoDB: Fetch KB_Query_Logs');\nconst gaps = validRows('NocoDB: Fetch KB_Knowledge_Gaps');\nconst ings = validRows('NocoDB: Fetch KB_Ingestion_Logs');\nconst errs = validRows('NocoDB: Fetch KB_Error_Logs');\n\nconst countBy = (arr, fn) => {\n  const m = {};\n  for (const x of arr) {\n    const k = fn(x) || 'Unknown';\n    m[k] = (m[k] || 0) + 1;\n  }\n  return Object.entries(m).sort((a, b) => b[1] - a[1]);\n};\n\nconst activeDocs = docs.filter(d => (d.status || 'active') === 'active');\nconst totalChunks = activeDocs.reduce((s, d) => s + Number(d.chunks_count || 0), 0);\nconst docsByCat = countBy(activeDocs, d => d.category);\nconst docsByType = countBy(activeDocs, d => d.doc_type);\n\nconst totalQueries = queries.length;\nconst answeredCount = queries.filter(q => q.answered === true || q.answered === 1).length;\nconst hitRate = totalQueries > 0 ? ((answeredCount / totalQueries) * 100).toFixed(1) : '0.0';\nconst avgScore = totalQueries > 0\n  ? (queries.reduce((s, q) => s + Number(q.top_score || 0), 0) / totalQueries).toFixed(3)\n  : '0.000';\nconst latencies = queries.map(q => Number(q.latency_ms || 0)).filter(n => n > 0).sort((a, b) => a - b);\nconst avgLatency = latencies.length > 0\n  ? Math.round(latencies.reduce((s, n) => s + n, 0) / latencies.length)\n  : 0;\nconst p95Latency = latencies.length > 0\n  ? latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * 0.95))]\n  : 0;\n\nconst queriesByCat = countBy(queries, q => q.detected_category);\nconst ingsByAction = countBy(ings, i => i.action);\nconst openGaps = gaps.filter(g => (g.status || 'new') === 'new');\nconst openErrs = errs.filter(e => (e.status || 'open') === 'open');\n\nconst nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';\nconst lines = [\n  `## 📊 Отчёт по использованию базы знаний KnowledgeFlow`,\n  `*Сформирован: ${nowStr}*`,\n  ``,\n  `### 1. Состояние базы знаний`,\n  `- **Всего активных документов:** ${activeDocs.length} (всего в реестре: ${docs.length})`,\n  `- **Векторных чанков в Qdrant:** ${totalChunks}`,\n  `- **По категориям:** ${docsByCat.map(([k, v]) => `${k} (${v})`).join(', ') || 'нет данных'}`,\n  `- **По типам:** ${docsByType.map(([k, v]) => `${k} (${v})`).join(', ') || 'нет данных'}`,\n  ``,\n  `### 2. Статистика запросов и качества поиска`,\n  `- **Всего запросов сотрудников:** ${totalQueries}`,\n  `- **Успешных ответов из БЗ (Hit Rate):** ${answeredCount}/${totalQueries} (**${hitRate}%**)`,\n  `- **Средняя релевантность (Top Score):** ${avgScore}`,\n  `- **Скорость обработки:** средняя **${avgLatency} мс** (P95: ${p95Latency} мс)`,\n  `- **Популярные категории запросов:** ${queriesByCat.slice(0, 5).map(([k, v]) => `${k} (${v})`).join(', ') || 'нет данных'}`,\n  ``,\n  `### 3. Обновления и дедупликация`,\n  `- **Всего операций индексации:** ${ings.length}`,\n  `- **Разбивка:** ${ingsByAction.map(([k, v]) => `${k}: ${v}`).join(' | ') || 'нет данных'}`,\n  ``,\n  `### 4. Пробелы в знаниях (требуют новых статей): ${openGaps.length}`,\n];\n\nif (openGaps.length === 0) {\n  lines.push(`- Открытых пробелов нет.`);\n} else {\n  for (const g of openGaps.slice(0, 10)) {\n    lines.push(`- **[${g.suggested_category || 'General'}]** «${g.question}» *(score: ${g.best_score ?? 0}, ${g.user_email || ''})*`);\n  }\n}\n\nlines.push(``);\nlines.push(`### 5. Мониторинг ошибок и безопасности (KF_04_Error_Handler)`);\nlines.push(`- **Всего событий:** ${errs.length} (открытых: ${openErrs.length})`);\nfor (const e of openErrs.slice(-5).reverse()) {\n  lines.push(`- **[${e.severity || 'error'}]** \\`${e.workflow_name}\\` → \\`${e.failed_node}\\`: ${String(e.error_message || '').slice(0, 120)}`);\n}\n\nreturn [{ json: {\n  generated_at: nowStr,\n  stats: {\n    documents_count: activeDocs.length,\n    total_chunks: totalChunks,\n    docs_by_category: Object.fromEntries(docsByCat),\n    total_queries: totalQueries,\n    answered_queries: answeredCount,\n    hit_rate_pct: Number(hitRate),\n    avg_top_score: Number(avgScore),\n    avg_latency_ms: avgLatency,\n    p95_latency_ms: p95Latency,\n    queries_by_category: Object.fromEntries(queriesByCat),\n    ingestion_actions: Object.fromEntries(ingsByAction),\n    open_gaps_count: openGaps.length,\n    total_errors_count: errs.length,\n    open_errors_count: openErrs.length,\n  },\n  report_markdown: lines.join('\\n'),\n} }];\n"
+      }
+    },
+    {
+      "id": "b2196591-e4b8-5ee4-8901-e8a4b5fc8a3c",
+      "name": "Respond Report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1700,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: Analytics Report": {
+      "main": [
+        [
+          {
+            "node": "NocoDB: Fetch KB_Documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NocoDB: Fetch KB_Documents": {
+      "main": [
+        [
+          {
+            "node": "NocoDB: Fetch KB_Query_Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NocoDB: Fetch KB_Query_Logs": {
+      "main": [
+        [
+          {
+            "node": "NocoDB: Fetch KB_Knowledge_Gaps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NocoDB: Fetch KB_Knowledge_Gaps": {
+      "main": [
+        [
+          {
+            "node": "NocoDB: Fetch KB_Ingestion_Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NocoDB: Fetch KB_Ingestion_Logs": {
+      "main": [
+        [
+          {
+            "node": "NocoDB: Fetch KB_Error_Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NocoDB: Fetch KB_Error_Logs": {
+      "main": [
+        [
+          {
+            "node": "Build Usage Analytics Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Usage Analytics Report": {
+      "main": [
+        [
+          {
+            "node": "Respond Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wf1VEEynQgMGbIqi"
+  }
+}

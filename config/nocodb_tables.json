@@ -1,0 +1,26 @@
+{
+  "KB_Documents": {
+    "id": "m97apbsf2fqmrbv",
+    "table_name": "kb_documents"
+  },
+  "KB_Query_Logs": {
+    "id": "mclbpvq5i6zou60",
+    "table_name": "kb_query_logs"
+  },
+  "KB_Knowledge_Gaps": {
+    "id": "mbskn3bjgljw113",
+    "table_name": "kb_knowledge_gaps"
+  },
+  "KB_Ingestion_Logs": {
+    "id": "mepvorvsjb9nxzu",
+    "table_name": "kb_ingestion_logs"
+  },
+  "KB_Error_Logs": {
+    "id": "mzf00ste7qgdas3",
+    "table_name": "kb_error_logs"
+  },
+  "KB_Config": {
+    "id": "mms6z0d9lq8h8ru",
+    "table_name": "kb_config"
+  }
+}

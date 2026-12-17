@@ -1,0 +1,282 @@
+{
+  "name": "KF_00_Init_Qdrant",
+  "nodes": [
+    {
+      "id": "ded1fedc-fbbb-5f73-bb1a-7a573b2fdcdc",
+      "name": "Sticky Note: Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## KF_00_Init_Qdrant — Инициализация векторного хранилища Qdrant\n- **Авторизация:** нативный Webhook Header Auth (`KnowledgeFlow Webhook Auth` Credential — без секретов в коде).\n- **Конфигурация:** динамически загружается из таблицы **NocoDB `KB_Config`** (`qdrant_url`, `qdrant_collection`, `embedding_dim`) — ноль хардкода.\n- **Почему REST API Qdrant:** встроенная нода *Qdrant Vector Store* не поддерживает создание payload-индексов (`PUT /index`) и административное управление коллекциями.",
+        "width": 1100,
+        "height": 210,
+        "color": 5
+      }
+    },
+    {
+      "id": "a1574973-1167-57b8-9719-650bb3be8560",
+      "name": "Webhook: Init Qdrant",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "c685f37b-3fa8-56ba-884d-c05035d2da69",
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "m4ZbhTUDyFvjXsi2",
+          "name": "KnowledgeFlow Webhook Auth"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "knowledgeflow-init",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "1217f8ff-7465-50bc-bdc3-2fbc4c38e723",
+      "name": "0. NocoDB: Load KB_Config",
+      "type": "n8n-nodes-base.nocoDb",
+      "typeVersion": 3,
+      "position": [
+        240,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "nocoDbApiToken": {
+          "id": "cXHs1hPiuFJcq7vx",
+          "name": "NocoDB Token account"
+        }
+      },
+      "parameters": {
+        "authentication": "nocoDbApiToken",
+        "operation": "getAll",
+        "workspaceId": "wuuiy37g",
+        "projectId": "p73xs8iybxpe1ch",
+        "table": "mms6z0d9lq8h8ru",
+        "returnAll": true,
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "28d94f71-2821-5b1b-a233-e89a2fe07dc7",
+      "name": "1. Parse Runtime Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nfunction loadKbConfig(items) {\n  const map = {};\n  for (const it of items) {\n    const j = it.json || {};\n    if (j.key) map[String(j.key).trim()] = String(j.value ?? '').trim();\n  }\n  const req = (k) => {\n    if (!map[k]) throw new Error(`Missing required KB_Config parameter: ${k}`);\n    return map[k];\n  };\n  return {\n    qdrant_url: req('qdrant_url').replace(/\\/+$/, ''),\n    qdrant_collection: req('qdrant_collection'),\n    n8n_internal_url: req('n8n_internal_url').replace(/\\/+$/, ''),\n    gdrive_folder_id: req('gdrive_folder_id'),\n    embedding_model: req('embedding_model'),\n    embedding_dim: Number(req('embedding_dim')),\n    min_rag_score: Number(map.min_rag_score || '0.45'),\n    max_chunk_chars: Number(map.max_chunk_chars || '900'),\n  };\n}\n\nconst kb = loadKbConfig($input.all());\nreturn [{ json: {\n  qdrant_url: kb.qdrant_url,\n  collection: kb.qdrant_collection,\n  vector_size: kb.embedding_dim,\n  create_payload: { vectors: { size: kb.embedding_dim, distance: 'Cosine' } },\n} }];\n"
+      }
+    },
+    {
+      "id": "7080dc87-2bf1-5f58-af1d-d6366aa8e1cf",
+      "name": "Create Collection (Qdrant)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.qdrant_url }}/collections/{{ $json.collection }}",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.create_payload) }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "7f55dbf8-029e-5348-8f22-46926b52af34",
+      "name": "Prepare Payload Indexes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst c = $('1. Parse Runtime Config').first().json;\nconst fields = ['doc_id', 'category', 'department', 'doc_type', 'tags', 'status'];\nreturn fields.map(f => ({ json: {\n  qdrant_url: c.qdrant_url,\n  collection: c.collection,\n  field: f,\n  payload: { field_name: f, field_schema: 'keyword' },\n} }));\n"
+      }
+    },
+    {
+      "id": "6dcd0276-2c9f-51af-9ef5-3f22a899a0b8",
+      "name": "Create Keyword Index (Qdrant)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.qdrant_url }}/collections/{{ $json.collection }}/index",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "881d2f53-8367-5de8-b5c4-b556ebafdfc1",
+      "name": "Verify Collection (Qdrant)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('1. Parse Runtime Config').first().json.qdrant_url }}/collections/{{ $('1. Parse Runtime Config').first().json.collection }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "31a6c69b-6e4b-5483-8325-4062edc64a8f",
+      "name": "Build Init Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst c = $('1. Parse Runtime Config').first().json;\nconst info = $('Verify Collection (Qdrant)').first().json;\nreturn [{ json: {\n  status: 'ok',\n  collection: c.collection,\n  vector_size: c.vector_size,\n  distance: 'Cosine',\n  qdrant_status: info.result?.status || info.status,\n  points_count: info.result?.points_count ?? 0,\n  indexed_fields: Object.keys(info.result?.payload_schema || {}),\n} }];\n"
+      }
+    },
+    {
+      "id": "5688a479-2741-5b3f-9d01-b7d5b89a25da",
+      "name": "Respond Init OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: Init Qdrant": {
+      "main": [
+        [
+          {
+            "node": "0. NocoDB: Load KB_Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "0. NocoDB: Load KB_Config": {
+      "main": [
+        [
+          {
+            "node": "1. Parse Runtime Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Parse Runtime Config": {
+      "main": [
+        [
+          {
+            "node": "Create Collection (Qdrant)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Collection (Qdrant)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Payload Indexes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Payload Indexes": {
+      "main": [
+        [
+          {
+            "node": "Create Keyword Index (Qdrant)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Keyword Index (Qdrant)": {
+      "main": [
+        [
+          {
+            "node": "Verify Collection (Qdrant)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Collection (Qdrant)": {
+      "main": [
+        [
+          {
+            "node": "Build Init Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Init Summary": {
+      "main": [
+        [
+          {
+            "node": "Respond Init OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wf1VEEynQgMGbIqi"
+  }
+}

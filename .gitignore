@@ -1,0 +1,8 @@
+.env
+*.pyc
+__pycache__/
+.venv/
+data/
+qdrant_storage/
+open_webui_data/
+tmp/

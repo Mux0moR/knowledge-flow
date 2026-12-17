@@ -1,0 +1,44 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: knowledgeflow_qdrant
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    networks:
+      - n8n_shared_net
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: knowledgeflow_open_webui
+    restart: unless-stopped
+    ports:
+      - "${OPEN_WEBUI_PORT:-3000}:8080"
+    volumes:
+      - open_webui_data:/app/backend/data
+    environment:
+      - WEBUI_NAME=KnowledgeFlow AI
+      - WEBUI_SECRET_KEY=${OPEN_WEBUI_SECRET_KEY:-knowledgeflow-webui-secret-2026}
+      - ENABLE_OLLAMA_API=false
+      - ENABLE_OPENAI_API=false
+      - ENABLE_SIGNUP=true
+      - DEFAULT_USER_ROLE=user
+      - ENABLE_EVALUATION_ARENA_MODELS=false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - qdrant
+    networks:
+      - n8n_shared_net
+
+volumes:
+  qdrant_storage:
+  open_webui_data:
+
+networks:
+  n8n_shared_net:
+    name: ${N8N_DOCKER_NETWORK:-n8n-net}
+    external: true
